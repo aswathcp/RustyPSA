@@ -1,0 +1,18 @@
+[package]
+name = "rustypsa-setup"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Modern animated native installer & updater for RustyPSA"
+
+[[bin]]
+name = "rustypsa-setup"
+path = "src/main.rs"
+
+[dependencies]
+eframe.workspace = true
+egui.workspace = true
+image.workspace = true
+
+[build-dependencies]
+winresource.workspace = true

@@ -1,0 +1,37 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/rustypsa-core",
+    "crates/rustypsa-solver",
+    "crates/rustypsa-ui",
+    "crates/rustypsa-setup",
+]
+
+[workspace.package]
+version = "0.7.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+num-complex = "0.4"
+eframe = "0.31"
+egui = "0.31"
+rfd = "0.15"
+image = { version = "0.25", default-features = false, features = ["png"] }
+rust_xlsxwriter = "0.84"
+chrono = { version = "0.4", features = ["serde"] }
+winresource = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
+# Profile used by cargo-dist for optimized distribution binaries
+[profile.dist]
+inherits = "release"
+lto = "thin"

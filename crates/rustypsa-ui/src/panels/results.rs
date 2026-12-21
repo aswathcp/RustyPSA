@@ -1,0 +1,596 @@
+use egui::{RichText, Ui};
+use rustypsa_solver::{HazardLevel, VoltageViolation};
+
+use crate::{
+    app::{ResultTab, RustyPsaApp},
+    charts,
+};
+
+pub fn draw_results(app: &mut RustyPsaApp, ui: &mut Ui) {
+    let p = app.theme.palette();
+
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        for tab in ResultTab::ALL {
+            let sel = app.active_tab == tab;
+            let btn = if sel {
+                egui::Button::new(RichText::new(tab.label()).strong().color(p.accent_text))
+                    .fill(p.accent)
+                    .stroke(egui::Stroke::new(1.0_f32, p.accent))
+            } else {
+                egui::Button::new(RichText::new(tab.label()).color(p.text))
+                    .fill(p.bg_elevated)
+                    .stroke(egui::Stroke::new(1.0_f32, p.border))
+            };
+            if ui.add(btn).clicked() {
+                app.active_tab = tab;
+            }
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if let Some(lf) = &app.lf_result {
+                let status = if lf.converged {
+                    RichText::new(format!("OK  Converged ({} iter, {} us)", lf.iterations, lf.solve_time_us)).color(p.ok)
+                } else {
+                    RichText::new(format!("ERR  Not converged (d={:.2e})", lf.max_mismatch_pu)).color(p.danger)
+                };
+                ui.label(status.small());
+            }
+        });
+    });
+    ui.separator();
+
+    egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match app.active_tab {
+        ResultTab::LoadFlow => {
+            if let Some(lf) = &app.lf_result {
+                ui.horizontal_wrapped(|ui| {
+                    kpi_chip(ui, "Gen", &format!("{:.2} MW / {:.2} Mvar", lf.total_gen_mw, lf.total_gen_mvar), p.ok);
+                    kpi_chip(ui, "Load", &format!("{:.2} MW / {:.2} Mvar", lf.total_load_mw, lf.total_load_mvar), p.accent);
+                    kpi_chip(ui, "Loss", &format!("{:.3} MW / {:.3} Mvar", lf.total_loss_mw, lf.total_loss_mvar), p.warn);
+                });
+                ui.add_space(6.0);
+                charts::draw_voltage_profile_chart(ui, lf, p, app.project.settings.min_voltage_pu, app.project.settings.max_voltage_pu);
+                ui.add_space(8.0);
+                egui::Grid::new("lf_bus_tbl").striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+                    for h in ["Bus", "Type", "kV nom", "V (pu)", "V (kV)", "Angle (°)", "P gen (MW)", "P load (MW)", "Status"] {
+                        ui.label(RichText::new(h).strong().color(p.text_muted));
+                    }
+                    ui.end_row();
+                    for b in &lf.buses {
+                        ui.label(&b.bus_name);
+                        ui.label(b.bus_type.short());
+                        ui.monospace(format!("{:.2}", b.nominal_kv));
+                        ui.monospace(format!("{:.4}", b.v_pu));
+                        ui.monospace(format!("{:.3}", b.v_kv));
+                        ui.monospace(format!("{:+.2}", b.angle_deg));
+                        ui.monospace(format!("{:.2}", b.p_gen_mw));
+                        ui.monospace(format!("{:.2}", b.p_load_mw));
+                        let (st, col) = match b.violation {
+                            VoltageViolation::Normal => ("OK", p.ok),
+                            VoltageViolation::UnderVoltage => ("LOW V", p.danger),
+                            VoltageViolation::OverVoltage => ("HIGH V", p.warn),
+                        };
+                        ui.label(RichText::new(st).strong().color(col));
+                        ui.end_row();
+                    }
+                });
+            } else {
+                ui.label("No Load Flow results yet. Place buses, connect branches, add a Slack Generator/Grid, and click Run All.");
+            }
+        }
+
+        ResultTab::ShortCircuit => {
+            if let Some(sc) = &app.sc_result {
+                charts::draw_short_circuit_chart(ui, sc, p);
+                ui.add_space(8.0);
+                ui.label(RichText::new("Fault Levels").strong().color(p.accent));
+                egui::Grid::new("sc_tbl").striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+                    for h in ["Bus", "kV", "c-factor", "Ik\" 3φ (kA)", "ip Peak (kA)", "Sk\" (MVA)", "SLG (kA)", "LL (kA)", "LLG (kA)", "X/R"] {
+                        ui.label(RichText::new(h).strong().color(p.text_muted));
+                    }
+                    ui.end_row();
+                    for b in &sc.buses {
+                        ui.label(&b.bus_name);
+                        ui.monospace(format!("{:.2}", b.nominal_kv));
+                        ui.monospace(format!("{:.2}", b.c_factor));
+                        ui.monospace(RichText::new(format!("{:.2}", b.ik_3ph_ka)).color(p.danger));
+                        ui.monospace(format!("{:.2}", b.ip_3ph_ka));
+                        ui.monospace(format!("{:.1}", b.sk_3ph_mva));
+                        ui.monospace(format!("{:.2}", b.ik_slg_ka));
+                        ui.monospace(format!("{:.2}", b.ik_ll_ka));
+                        ui.monospace(format!("{:.2}", b.ik_llg_ka));
+                        ui.monospace(format!("{:.1}", b.x_over_r));
+                        ui.end_row();
+                    }
+                });
+                ui.add_space(8.0);
+                ui.label(RichText::new(format!("Breaking Currents at Contact Parting (t_min = {:.0} ms)", app.project.settings.short_circuit.contact_parting_ms)).strong().color(p.accent_alt));
+                egui::Grid::new("sc_brk_tbl").striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+                    for h in ["Bus", "Ik\" (kA)", "Ib (kA)", "X/R", "Tau (ms)", "iDC (kA)", "DC (%)", "Ib asym (kA)", "Brkr (kA)", "Duty %", "Check"] {
+                        ui.label(RichText::new(h).strong().color(p.text_muted));
+                    }
+                    ui.end_row();
+                    for b in &sc.buses {
+                        ui.label(&b.bus_name);
+                        ui.monospace(format!("{:.3}", b.ik_3ph_ka));
+                        ui.monospace(format!("{:.3}", b.ib_ka));
+                        ui.monospace(format!("{:.1}", b.x_over_r));
+                        ui.monospace(format!("{:.1}", b.tau_ms));
+                        ui.monospace(format!("{:.3}", b.i_dc_ka));
+                        ui.monospace(format!("{:.1}%", b.dc_pct));
+                        ui.monospace(RichText::new(format!("{:.3}", b.ib_asym_ka)).color(p.warn));
+                        ui.monospace(format!("{:.1}", b.breaker_rating_ka));
+                        ui.monospace(format!("{:.0}%", b.duty_pct));
+                        let (st, col) = if b.duty_pass { ("PASS", p.ok) } else { ("FAIL", p.danger) };
+                        ui.label(RichText::new(st).strong().color(col));
+                        ui.end_row();
+                    }
+                });
+            } else {
+                ui.label("No short-circuit results available.");
+            }
+        }
+
+        ResultTab::ArcFlash => {
+            if let Some(af) = &app.af_result {
+                charts::draw_arc_flash_chart(ui, af, p);
+                ui.add_space(8.0);
+                egui::Grid::new("af_tbl").striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+                    for h in ["Bus", "kV", "Config", "Ibf (kA)", "Iarc (kA)", "t (s)", "WD (mm)", "Energy (cal/cm²)", "AFB (mm)", "PPE"] {
+                        ui.label(RichText::new(h).strong().color(p.text_muted));
+                    }
+                    ui.end_row();
+                    for b in &af.buses {
+                        ui.label(&b.bus_name);
+                        ui.monospace(format!("{:.2}", b.nominal_kv));
+                        ui.label(format!("{:?}", b.electrode_config));
+                        ui.monospace(format!("{:.2}", b.i_bf_ka));
+                        ui.monospace(format!("{:.2}", b.i_arc_ka));
+                        ui.monospace(format!("{:.2}", b.arcing_time_s));
+                        ui.monospace(format!("{:.0}", b.working_distance_mm));
+                        let col = match b.hazard_level {
+                            HazardLevel::Safe => p.ok,
+                            HazardLevel::Low => p.accent,
+                            HazardLevel::Moderate => p.warn,
+                            HazardLevel::High | HazardLevel::Extreme => p.danger,
+                        };
+                        ui.monospace(RichText::new(format!("{:.2}", b.incident_energy_cal_cm2)).strong().color(col));
+                        ui.monospace(format!("{:.0}", b.arc_flash_boundary_mm));
+                        ui.label(RichText::new(&b.ppe_category).color(col));
+                        ui.end_row();
+                    }
+                });
+            } else {
+                ui.label("No arc flash results available.");
+            }
+        }
+
+        ResultTab::MotorStarting => {
+            if let Some(ms) = &app.ms_result {
+                if ms.motors.is_empty() {
+                    ui.label("No induction motors in this project. Use the '+ Motor' tool to attach a motor to a bus.");
+                } else {
+                    if let Some(first) = ms.motors.first() {
+                        charts::draw_motor_starting_curve(ui, first, p);
+                        ui.add_space(8.0);
+                    }
+                    egui::Grid::new("ms_tbl").striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+                        for h in ["Motor", "Bus", "kW", "I_FL (A)", "I_Start (A)", "S_Start (MVA)", "ΔV Dip (%)", "V_term (pu)", "t_acc (s)", "Status"] {
+                            ui.label(RichText::new(h).strong().color(p.text_muted));
+                        }
+                        ui.end_row();
+                        for m in &ms.motors {
+                            ui.label(&m.motor_name);
+                            ui.label(&m.bus_name);
+                            ui.monospace(format!("{:.0}", m.rated_kw));
+                            ui.monospace(format!("{:.1}", m.rated_current_a));
+                            ui.monospace(format!("{:.1}", m.starting_current_a));
+                            ui.monospace(format!("{:.2}", m.starting_mva));
+                            ui.monospace(format!("{:.1}%", m.bus_voltage_dip_pct));
+                            ui.monospace(format!("{:.3}", m.terminal_voltage_pu));
+                            ui.monospace(format!("{:.2}", m.accel_time_s));
+                            let (st, col) = if m.pass_dip_limit { ("PASS (≤15%)", p.ok) } else { ("HIGH DIP", p.danger) };
+                            ui.label(RichText::new(st).strong().color(col));
+                            ui.end_row();
+                        }
+                    });
+                }
+            }
+        }
+
+        ResultTab::CableSizing => {
+            if let Some(cs) = &app.cs_result {
+                if cs.cables.is_empty() {
+                    ui.label("No Cable branches. Use the 'Cable' tool to connect buses with a cable.");
+                } else {
+                    egui::Grid::new("cs_tbl").striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+                        for h in ["Cable", "kV", "Runs × mm²", "I_load (A)", "Iz (A)", "Load (%)", "ΔV (%)", "S_min SC", "Rec. mm²", "Status"] {
+                            ui.label(RichText::new(h).strong().color(p.text_muted));
+                        }
+                        ui.end_row();
+                        for c in &cs.cables {
+                            ui.label(&c.branch_name);
+                            ui.monospace(format!("{:.2}", c.nominal_kv));
+                            ui.monospace(format!("{}×{:.0}", c.parallel_runs, c.current_size_mm2));
+                            ui.monospace(format!("{:.1}", c.load_current_a));
+                            ui.monospace(format!("{:.1}", c.derated_ampacity_a));
+                            ui.monospace(format!("{:.1}%", c.loading_pct));
+                            ui.monospace(format!("{:.2}%", c.voltage_drop_pct));
+                            ui.monospace(format!("{:.1}", c.min_sc_size_mm2));
+                            ui.monospace(format!("{:.0}", c.recommended_size_mm2));
+                            let (st, col) = if c.overall_pass { ("PASS", p.ok) } else { ("UPSIZE", p.danger) };
+                            ui.label(RichText::new(st).strong().color(col));
+                            ui.end_row();
+                        }
+                    });
+                }
+            }
+        }
+
+        ResultTab::Harmonics => {
+            if let Some(h) = &app.harm_result {
+                charts::draw_harmonics_chart(ui, h, p);
+                ui.add_space(8.0);
+                egui::Grid::new("harm_tbl").striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+                    for hdr in ["Bus", "kV", "THD-V (%)", "THD-I (%)", "IEEE 519 Limit (%)", "Status"] {
+                        ui.label(RichText::new(hdr).strong().color(p.text_muted));
+                    }
+                    ui.end_row();
+                    for b in &h.buses {
+                        ui.label(&b.bus_name);
+                        ui.monospace(format!("{:.2}", b.nominal_kv));
+                        ui.monospace(format!("{:.2}%", b.thd_v_pct));
+                        ui.monospace(format!("{:.2}%", b.thd_i_pct));
+                        ui.monospace(format!("{:.2}%", b.limit_thd_v_pct));
+                        let (st, col) = if b.compliant { ("PASS", p.ok) } else { ("EXCEEDS", p.danger) };
+                        ui.label(RichText::new(st).strong().color(col));
+                        ui.end_row();
+                    }
+                });
+            }
+        }
+
+        ResultTab::Tcc => {
+            if let Some(tcc) = &app.tcc_result {
+                if tcc.relays.is_empty() {
+                    ui.label("No protective relays in this project. Use the '+ Relay' tool to attach one to a bus.");
+                } else {
+                    charts::draw_tcc_chart(ui, tcc, p);
+                    ui.add_space(8.0);
+                    egui::Grid::new("tcc_tbl").striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+                        for hdr in ["Relay", "Bus", "Curve", "Pickup (A)", "TDS", "Fault (A)", "Trip Time (s)"] {
+                            ui.label(RichText::new(hdr).strong().color(p.text_muted));
+                        }
+                        ui.end_row();
+                        for r in &tcc.relays {
+                            ui.label(&r.name);
+                            ui.label(&r.bus_name);
+                            ui.label(r.curve.label());
+                            ui.monospace(format!("{:.0}", r.pickup_a));
+                            ui.monospace(format!("{:.2}", r.tds));
+                            ui.monospace(format!("{:.0}", r.fault_current_a));
+                            ui.monospace(RichText::new(format!("{:.3} s", r.trip_time_s)).color(p.accent));
+                            ui.end_row();
+                        }
+                    });
+                }
+            }
+        }
+
+        ResultTab::Stability => {
+            if let Some(stab) = &app.stab_result {
+                charts::draw_stability_chart(ui, stab, p);
+            }
+        }
+
+        ResultTab::Grounding => {
+            if let Some(gnd) = &app.gnd_result {
+                ui.horizontal_wrapped(|ui| {
+                    kpi_chip(ui, "Grid R_g", &format!("{:.3} ohm", gnd.grid_resistance_ohm), p.accent);
+                    kpi_chip(ui, "GPR", &format!("{:.0} V", gnd.ground_potential_rise_v), p.warn);
+                    kpi_chip(ui, "SLG Fault", &format!("{:.2} kA", gnd.fault_current_ka), p.danger);
+                    kpi_chip(ui, "Status", if gnd.overall_safe { "IEEE 80 SAFE" } else { "UNSAFE" }, if gnd.overall_safe { p.ok } else { p.danger });
+                });
+                ui.add_space(6.0);
+                charts::draw_grounding_chart(ui, gnd, p);
+            }
+        }
+
+        ResultTab::Contingency => {
+            if let Some(cont) = &app.cont_result {
+                charts::draw_contingency_chart(ui, cont, p);
+                ui.add_space(6.0);
+                egui::Grid::new("cont_tbl").striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+                    for h in ["Outage Branch", "Converged", "Min V (pu)", "Max Load (%)", "Violations", "Severity"] {
+                        ui.label(RichText::new(h).strong().color(p.text_muted));
+                    }
+                    ui.end_row();
+                    for it in &cont.items {
+                        ui.label(&it.outage_branch_name);
+                        ui.label(if it.converged { "YES" } else { "NO" });
+                        ui.monospace(format!("{:.3}", it.min_bus_v_pu));
+                        ui.monospace(format!("{:.1}%", it.max_branch_loading_pct));
+                        ui.monospace(format!("{}", it.violations));
+                        let col = if it.severity == "SECURE" { p.ok } else if it.severity == "WARNING" { p.warn } else { p.danger };
+                        ui.label(RichText::new(&it.severity).strong().color(col));
+                        ui.end_row();
+                    }
+                });
+            }
+        }
+
+        ResultTab::TimeSeries => {
+            if let Some(ts) = &app.ts_result {
+                charts::draw_timeseries_chart(ui, ts, p);
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    kpi_chip(ui, "Peak Load", &format!("{:.2} MW", ts.peak_load_mw), p.accent);
+                    kpi_chip(ui, "24h Energy", &format!("{:.1} MWh", ts.energy_mwh), p.ok);
+                    kpi_chip(ui, "24h Losses", &format!("{:.2} MWh", ts.total_loss_mwh), p.warn);
+                });
+            }
+        }
+
+        ResultTab::Opf => {
+            if let Some(opf) = &app.opf_result {
+                ui.horizontal_wrapped(|ui| {
+                    kpi_chip(ui, "Base Loss", &format!("{:.3} MW", opf.base_loss_mw), p.warn);
+                    kpi_chip(ui, "Optimal Loss", &format!("{:.3} MW", opf.optimal_loss_mw), p.ok);
+                    kpi_chip(ui, "Loss Delta", &format!("{:.1}%", opf.savings_pct), p.accent);
+                    kpi_chip(ui, "Dispatch Cost", &format!("${:.2}/hr", opf.total_cost_per_hr), p.text);
+                });
+                ui.add_space(8.0);
+                egui::Grid::new("opf_tbl").striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+                    for h in ["Generator", "Bus", "Base P (MW)", "Optimal P (MW)", "$/MWh", "Hourly Cost"] {
+                        ui.label(RichText::new(h).strong().color(p.text_muted));
+                    }
+                    ui.end_row();
+                    for d in &opf.dispatches {
+                        ui.label(&d.gen_name);
+                        ui.label(&d.bus_name);
+                        ui.monospace(format!("{:.2}", d.base_p_mw));
+                        ui.monospace(RichText::new(format!("{:.2}", d.optimal_p_mw)).color(p.ok));
+                        ui.monospace(format!("${:.1}", d.cost_usd_per_mwh));
+                        ui.monospace(format!("${:.2}", d.hourly_cost_usd));
+                        ui.end_row();
+                    }
+                });
+            }
+        }
+
+        ResultTab::PvCurve => {
+            if let Some(pv) = &app.pv_result {
+                charts::draw_pv_curve_chart(ui, pv, p);
+            }
+        }
+
+        ResultTab::Eigenvalue => {
+            if let Some(eig) = &app.eigen_result {
+                charts::draw_eigenvalue_chart(ui, eig, p);
+                ui.add_space(6.0);
+                egui::Grid::new("eig_tbl").striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+                    for h in ["Mode", "Real (sigma)", "Imag (omega)", "Freq (Hz)", "Damping (%)", "Status"] {
+                        ui.label(RichText::new(h).strong().color(p.text_muted));
+                    }
+                    ui.end_row();
+                    for m in &eig.modes {
+                        ui.label(&m.name);
+                        ui.monospace(format!("{:+.3}", m.real_sigma));
+                        ui.monospace(format!("{:.3}", m.imag_omega));
+                        ui.monospace(format!("{:.2}", m.freq_hz));
+                        ui.monospace(format!("{:.1}%", m.damping_ratio_pct));
+                        ui.label(RichText::new(if m.stable { "STABLE" } else { "UNSTABLE" }).color(if m.stable { p.ok } else { p.danger }));
+                        ui.end_row();
+                    }
+                });
+            }
+        }
+
+        ResultTab::GridCode => {
+            if let Some(gc) = &app.gc_result {
+                ui.horizontal_wrapped(|ui| {
+                    kpi_chip(ui, "POI", &gc.poi_bus_name, p.text);
+                    kpi_chip(ui, "SCR", &format!("{:.2}", gc.short_circuit_ratio_scr), if gc.short_circuit_ratio_scr >= 3.0 { p.ok } else { p.warn });
+                    kpi_chip(ui, "Rec. BESS", &format!("{:.1} MWh", gc.bess_rec_mwh), p.accent);
+                });
+                ui.add_space(6.0);
+                charts::draw_grid_code_chart(ui, gc, p);
+            }
+        }
+
+        ResultTab::DcPqRel => {
+            if let Some(d) = &app.dc_pq_rel_result {
+                ui.label(RichText::new("DC System (IEC 61660) & DC Arc Flash").strong().color(p.accent));
+                ui.horizontal_wrapped(|ui| {
+                    kpi_chip(ui, "DC Bus", &format!("{:.0} V", d.dc_bus_v), p.text);
+                    kpi_chip(ui, "Ik DC", &format!("{:.2} kA", d.dc_ik_ka), p.danger);
+                    kpi_chip(ui, "ip Peak", &format!("{:.2} kA", d.dc_ip_ka), p.warn);
+                    kpi_chip(ui, "Arc Energy", &format!("{:.2} cal/cm2 ({})", d.dc_arc_energy_cal_cm2, d.dc_ppe), p.accent_alt);
+                });
+                ui.add_space(6.0);
+                ui.label(RichText::new("Lightning Risk Assessment (IEC 62305)").strong().color(p.warn));
+                ui.horizontal_wrapped(|ui| {
+                    kpi_chip(ui, "Strikes Nd", &format!("{:.4}/yr", d.lightning_nd_per_yr), p.text);
+                    kpi_chip(ui, "Risk R1", &format!("{:.2e}", d.lightning_r1), p.accent);
+                    kpi_chip(ui, "Tolerable Rt", &format!("{:.2e}", d.lightning_rt), p.ok);
+                    kpi_chip(ui, "Recommended", &d.lightning_lpl, p.ok);
+                });
+                ui.add_space(6.0);
+                ui.label(RichText::new("Power Quality: Flicker, Unbalance & PF Compensation").strong().color(p.phase_b));
+                ui.horizontal_wrapped(|ui| {
+                    kpi_chip(ui, "Flicker Pst/Plt", &format!("{:.2} / {:.2}", d.flicker_pst, d.flicker_plt), if d.flicker_pst <= 1.0 { p.ok } else { p.danger });
+                    kpi_chip(ui, "Unbalance VUF", &format!("{:.2}%", d.unbalance_vuf_pct), p.ok);
+                    kpi_chip(ui, "PF Now -> Target", &format!("{:.2} -> {:.2}", d.current_pf, d.target_pf), p.accent);
+                    kpi_chip(ui, "Cap Bank Req.", &format!("{:.2} Mvar", d.required_cap_mvar), p.accent_alt);
+                });
+                ui.add_space(6.0);
+                ui.label(RichText::new("Reliability Indices (IEEE 1366)").strong().color(p.ok));
+                ui.horizontal_wrapped(|ui| {
+                    kpi_chip(ui, "SAIFI", &format!("{:.2} /yr", d.saifi), p.accent);
+                    kpi_chip(ui, "SAIDI", &format!("{:.2} hr/yr", d.saidi_hr), p.warn);
+                    kpi_chip(ui, "CAIDI", &format!("{:.2} hr", d.caidi_hr), p.text);
+                    kpi_chip(ui, "ASAI", &format!("{:.4}%", d.asai_pct), p.ok);
+                    kpi_chip(ui, "EENS", &format!("{:.2} MWh/yr", d.eens_mwh_yr), p.danger);
+                });
+            }
+        }
+
+        ResultTab::Planning => {
+            if let Some(pl) = &app.plan_result {
+                ui.label(RichText::new("Data Center Site Screening").strong().color(p.accent));
+                ui.horizontal_wrapped(|ui| {
+                    kpi_chip(ui, "Available", &format!("{:.1} MW", pl.dc_available_mw), p.ok);
+                    kpi_chip(ui, "N-1 Firm", &format!("{:.1} MW", pl.dc_n1_firm_mw), p.accent);
+                    kpi_chip(ui, "Score", &format!("{}/100 ({})", pl.dc_suitability_score, pl.dc_rating), p.ok);
+                    kpi_chip(ui, "Est. PUE", &format!("{:.2}", pl.dc_pue_est), p.text);
+                });
+                ui.add_space(8.0);
+                ui.label(RichText::new("BESS & Grid-Forming STATCOM (Supercapacitor) Sizing").strong().color(p.accent_alt));
+                ui.horizontal_wrapped(|ui| {
+                    kpi_chip(ui, "BESS Power", &format!("{:.2} MW", pl.bess_power_mw), p.accent);
+                    kpi_chip(ui, "BESS Energy", &format!("{:.2} MWh", pl.bess_energy_mwh), p.accent);
+                    kpi_chip(ui, "STATCOM", &format!("{:.2} MVA", pl.statcom_mva), p.warn);
+                    kpi_chip(ui, "Supercap", &format!("{:.1} MJ", pl.supercap_mj), p.ok);
+                });
+                ui.add_space(8.0);
+                ui.label(RichText::new("Offshore Wind / Plant Export Availability").strong().color(p.phase_b));
+                ui.horizontal_wrapped(|ui| {
+                    kpi_chip(ui, "Export Cap", &format!("{:.1} MW", pl.export_capacity_mw), p.accent);
+                    kpi_chip(ui, "Availability", &format!("{:.2}%", pl.export_availability_pct), p.ok);
+                    kpi_chip(ui, "Curtailment", &format!("{:.1} MWh/yr", pl.curtailment_mwh_yr), p.warn);
+                });
+            }
+        }
+
+        ResultTab::Design => {
+            if let Some(d) = &app.design_result {
+                ui.label(RichText::new("CT Sizing & Knee-Point Check (5P20 / Class X)").strong().color(p.accent));
+                egui::Grid::new("ct_tbl").striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+                    for h in ["Bus", "Load (A)", "CT Ratio", "Fault (kA)", "Knee-Pt (V)", "Status"] {
+                        ui.label(RichText::new(h).strong().color(p.text_muted));
+                    }
+                    ui.end_row();
+                    for c in &d.ct_sizing {
+                        ui.label(&c.bus_name); ui.monospace(format!("{:.1}", c.load_a));
+                        ui.monospace(&c.ct_ratio); ui.monospace(format!("{:.2}", c.fault_ka));
+                        ui.monospace(format!("{:.0} V", c.knee_point_v));
+                        let col = if c.status.starts_with("OK") { p.ok } else { p.warn };
+                        ui.label(RichText::new(&c.status).strong().color(col));
+                        ui.end_row();
+                    }
+                });
+                ui.add_space(8.0);
+                ui.label(RichText::new("Passive Harmonic Filter Design (IEEE 519 Single-Tuned)").strong().color(p.accent_alt));
+                egui::Grid::new("hf_tbl").striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+                    for h in ["Order", "Q (Mvar)", "C (uF)", "L (mH)", "R damp (ohm)"] {
+                        ui.label(RichText::new(h).strong().color(p.text_muted));
+                    }
+                    ui.end_row();
+                    for f in &d.harmonic_filters {
+                        ui.monospace(format!("h = {}", f.tuned_order));
+                        ui.monospace(format!("{:.2}", f.q_mvar));
+                        ui.monospace(format!("{:.2}", f.c_uf));
+                        ui.monospace(format!("{:.2}", f.l_mh));
+                        ui.monospace(format!("{:.3}", f.r_damp_ohm));
+                        ui.end_row();
+                    }
+                });
+                if !d.distance_zones.is_empty() {
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("Distance Protection (21) Zones & Overhead Line Sag").strong().color(p.phase_b));
+                    egui::Grid::new("dist_tbl").striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+                        for h in ["Line", "Z_line (ohm)", "Z1 80%", "Z2 120%", "Z3 150%", "Sag (m)", "Tension (kN)"] {
+                            ui.label(RichText::new(h).strong().color(p.text_muted));
+                        }
+                        ui.end_row();
+                        for (z, sag) in d.distance_zones.iter().zip(d.line_sag.iter()) {
+                            ui.label(&z.branch_name);
+                            ui.monospace(format!("{:.2}", z.z_line_ohm));
+                            ui.monospace(format!("{:.2}", z.z1_80_ohm));
+                            ui.monospace(format!("{:.2}", z.z2_120_ohm));
+                            ui.monospace(format!("{:.2}", z.z3_150_ohm));
+                            ui.monospace(format!("{:.2}", sag.sag_m));
+                            ui.monospace(format!("{:.1}", sag.tension_kn));
+                            ui.end_row();
+                        }
+                    });
+                }
+            }
+        }
+
+        ResultTab::LoadList => {
+            let mut total_kw = 0.0_f64;
+            let mut total_kvar = 0.0_f64;
+            ui.label(RichText::new("Connected Load List & Panel Schedule").strong().color(p.accent));
+            egui::Grid::new("load_list_tbl").striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+                for h in ["Tag", "Type", "Bus", "kV", "P (kW)", "Q (kvar)", "S (kVA)", "PF", "I_FL (A)"] {
+                    ui.label(RichText::new(h).strong().color(p.text_muted));
+                }
+                ui.end_row();
+                for l in &app.project.loads {
+                    let kv = app.project.find_bus(l.bus_id).map(|b| b.nominal_kv).unwrap_or(0.4).max(0.1);
+                    let kw = l.p_mw * 1000.0;
+                    let kvar = l.q_mvar * 1000.0;
+                    let kva = (kw * kw + kvar * kvar).sqrt();
+                    let pf = if kva > 1e-3 { kw / kva } else { 1.0 };
+                    let i_a = kva / (3.0_f64.sqrt() * kv);
+                    total_kw += kw; total_kvar += kvar;
+                    ui.label(&l.name); ui.label("Static"); ui.label(app.project.bus_name(l.bus_id));
+                    ui.monospace(format!("{kv:.2}")); ui.monospace(format!("{kw:.1}")); ui.monospace(format!("{kvar:.1}"));
+                    ui.monospace(format!("{kva:.1}")); ui.monospace(format!("{pf:.2}")); ui.monospace(format!("{i_a:.1}"));
+                    ui.end_row();
+                }
+                for m in &app.project.motors {
+                    let kv = app.project.find_bus(m.bus_id).map(|b| b.nominal_kv).unwrap_or(0.4).max(0.1);
+                    let kw = m.input_mw() * 1000.0;
+                    let kvar = m.input_mvar() * 1000.0;
+                    let kva = (kw * kw + kvar * kvar).sqrt();
+                    let i_a = kva / (3.0_f64.sqrt() * kv);
+                    total_kw += kw; total_kvar += kvar;
+                    ui.label(&m.name); ui.label("Motor"); ui.label(app.project.bus_name(m.bus_id));
+                    ui.monospace(format!("{kv:.2}")); ui.monospace(format!("{kw:.1}")); ui.monospace(format!("{kvar:.1}"));
+                    ui.monospace(format!("{kva:.1}")); ui.monospace(format!("{:.2}", m.power_factor)); ui.monospace(format!("{i_a:.1}"));
+                    ui.end_row();
+                }
+            });
+            ui.add_space(6.0);
+            let total_kva = (total_kw * total_kw + total_kvar * total_kvar).sqrt();
+            ui.horizontal_wrapped(|ui| {
+                kpi_chip(ui, "Total Connected P", &format!("{total_kw:.1} kW"), p.accent);
+                kpi_chip(ui, "Total Q", &format!("{total_kvar:.1} kvar"), p.phase_b);
+                kpi_chip(ui, "Total S", &format!("{total_kva:.1} kVA"), p.ok);
+            });
+        }
+
+        ResultTab::Log => {
+            if let Some(err) = &app.last_error {
+                ui.label(RichText::new(format!("Error: {err}")).color(p.danger));
+            }
+            let issues = app.project.validate();
+            if issues.is_empty() {
+                ui.label(RichText::new("OK: Network validation passed with 0 issues.").color(p.ok));
+            } else {
+                for issue in issues {
+                    ui.label(RichText::new(format!("WARN: {issue}")).color(p.warn));
+                }
+            }
+            ui.add_space(6.0);
+            for line in app.log_lines.iter().rev() {
+                ui.monospace(RichText::new(line).small().color(p.text_muted));
+            }
+        }
+    });
+}
+
+fn kpi_chip(ui: &mut Ui, label: &str, value: &str, color: egui::Color32) {
+    egui::Frame::NONE
+        .fill(ui.visuals().faint_bg_color)
+        .corner_radius(6.0)
+        .inner_margin(egui::Margin::symmetric(10, 5))
+        .stroke(egui::Stroke::new(1.0_f32, ui.visuals().widgets.noninteractive.bg_stroke.color))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("{label}:")).small().color(ui.visuals().weak_text_color()));
+                ui.monospace(RichText::new(value).small().strong().color(color));
+            });
+        });
+}

@@ -1,0 +1,12 @@
+[package]
+name = "rustypsa-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Core power system domain model, units, topology, project I/O, and IEEE/IEC sample networks"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+chrono.workspace = true

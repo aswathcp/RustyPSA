@@ -1,0 +1,12 @@
+[package]
+name = "rustypsa-solver"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Standards-compliant numerical solvers for Load Flow, Short Circuit, Arc Flash, Motor Starting, and Cable Sizing"
+
+[dependencies]
+rustypsa-core = { path = "../rustypsa-core" }
+num-complex.workspace = true
+serde.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,304 @@
+use crate::model::{
+    Branch, BusType, CableSpec, ConductorMaterial, Generator, InstallMethod, InsulationType, Load,
+    LoadFlowMethod, Motor, Project, ProtectiveDevice, RelayCurve, Standard,
+};
+
+/// Classic IEEE 5-Bus meshed transmission benchmark.
+pub fn preset_ieee_5_bus() -> Project {
+    let mut p = Project::new(
+        "IEEE 5-Bus Benchmark",
+        "Compact 5-bus meshed transmission test network (138 kV, 100 MVA base).",
+    );
+    p.settings.frequency_hz = 60.0;
+    p.settings.base_mva = 100.0;
+    p.settings.standard = Standard::IEEE;
+    p.settings.load_flow_method = LoadFlowMethod::NewtonRaphson;
+
+    let b1 = p.add_bus("Bus 1 (Swing)", 138.0, BusType::Slack, -320.0, -140.0);
+    let b2 = p.add_bus("Bus 2 (Gen)", 138.0, BusType::PV, 0.0, -170.0);
+    let b3 = p.add_bus("Bus 3 (Load)", 138.0, BusType::PQ, 300.0, -110.0);
+    let b4 = p.add_bus("Bus 4 (Load)", 138.0, BusType::PQ, -120.0, 140.0);
+    let b5 = p.add_bus("Bus 5 (Load)", 138.0, BusType::PQ, 210.0, 140.0);
+
+    if let Some(bus) = p.find_bus_mut(b1) {
+        bus.v_set_pu = 1.04;
+    }
+    if let Some(bus) = p.find_bus_mut(b2) {
+        bus.v_set_pu = 1.02;
+    }
+
+    let g1 = p.alloc_id();
+    p.generators.push(Generator::new(g1, "G1 Swing", b1, 105.0, 180.0, 1.04));
+    let g2 = p.alloc_id();
+    p.generators.push(Generator::new(g2, "G2 Unit", b2, 60.0, 120.0, 1.02));
+
+    let lines = [
+        ("L1-2", b1, b2, 0.02, 0.06, 0.06, 150.0, 28.0),
+        ("L1-4", b1, b4, 0.08, 0.24, 0.05, 110.0, 72.0),
+        ("L2-3", b2, b3, 0.06, 0.18, 0.04, 120.0, 56.0),
+        ("L2-4", b2, b4, 0.06, 0.18, 0.04, 120.0, 54.0),
+        ("L2-5", b2, b5, 0.04, 0.12, 0.03, 130.0, 39.0),
+        ("L3-5", b3, b5, 0.01, 0.03, 0.02, 160.0, 18.0),
+        ("L4-5", b4, b5, 0.08, 0.24, 0.05, 110.0, 68.0),
+    ];
+    for (name, f, t, r, x, b, rate, len) in lines {
+        let id = p.alloc_id();
+        p.branches.push(Branch::line(id, name, f, t, r, x, b, rate, len));
+    }
+
+    let loads = [
+        ("Load 2", b2, 20.0, 10.0),
+        ("Load 3", b3, 45.0, 15.0),
+        ("Load 4", b4, 40.0, 5.0),
+        ("Load 5", b5, 60.0, 10.0),
+    ];
+    for (name, bus, pmw, qmvar) in loads {
+        let id = p.alloc_id();
+        p.loads.push(Load::new(id, name, bus, pmw, qmvar));
+    }
+
+    p
+}
+
+/// Classic WSCC / IEEE 9-Bus 3-Machine System.
+pub fn preset_ieee_9_bus() -> Project {
+    let mut p = Project::new(
+        "IEEE 9-Bus (WSCC)",
+        "Standard 3-machine, 9-bus transmission system (230 kV backbone, 100 MVA base).",
+    );
+    p.settings.frequency_hz = 60.0;
+    p.settings.base_mva = 100.0;
+    p.settings.standard = Standard::IEEE;
+
+    let b1 = p.add_bus("Bus 1 (Gen 1)", 16.5, BusType::Slack, -370.0, 130.0);
+    let b2 = p.add_bus("Bus 2 (Gen 2)", 18.0, BusType::PV, 370.0, 130.0);
+    let b3 = p.add_bus("Bus 3 (Gen 3)", 13.8, BusType::PV, 0.0, -230.0);
+    let b4 = p.add_bus("Bus 4 (230kV)", 230.0, BusType::PQ, -230.0, 60.0);
+    let b5 = p.add_bus("Bus 5 (Load A)", 230.0, BusType::PQ, -120.0, 165.0);
+    let b6 = p.add_bus("Bus 6 (Load B)", 230.0, BusType::PQ, 120.0, 165.0);
+    let b7 = p.add_bus("Bus 7 (230kV)", 230.0, BusType::PQ, 230.0, 60.0);
+    let b8 = p.add_bus("Bus 8 (Load C)", 230.0, BusType::PQ, 110.0, -90.0);
+    let b9 = p.add_bus("Bus 9 (230kV)", 230.0, BusType::PQ, -110.0, -90.0);
+
+    if let Some(bus) = p.find_bus_mut(b1) {
+        bus.v_set_pu = 1.04;
+    }
+    if let Some(bus) = p.find_bus_mut(b2) {
+        bus.v_set_pu = 1.025;
+    }
+    if let Some(bus) = p.find_bus_mut(b3) {
+        bus.v_set_pu = 1.025;
+    }
+
+    let g1 = p.alloc_id();
+    p.generators.push(Generator::new(g1, "G1 Hydro", b1, 71.6, 247.5, 1.04));
+    let g2 = p.alloc_id();
+    p.generators.push(Generator::new(g2, "G2 Steam", b2, 163.0, 192.0, 1.025));
+    let g3 = p.alloc_id();
+    p.generators.push(Generator::new(g3, "G3 Gas", b3, 85.0, 128.0, 1.025));
+
+    let t1 = p.alloc_id();
+    p.branches.push(Branch::transformer(t1, "T1 (16.5/230)", b1, b4, 0.0, 0.0576, 250.0, 1.0));
+    let t2 = p.alloc_id();
+    p.branches.push(Branch::transformer(t2, "T2 (18/230)", b2, b7, 0.0, 0.0625, 200.0, 1.0));
+    let t3 = p.alloc_id();
+    p.branches.push(Branch::transformer(t3, "T3 (13.8/230)", b3, b9, 0.0, 0.0586, 150.0, 1.0));
+
+    let lines = [
+        ("L4-5", b4, b5, 0.010, 0.085, 0.176, 250.0, 48.0),
+        ("L4-9", b4, b9, 0.017, 0.092, 0.158, 250.0, 56.0),
+        ("L5-6", b5, b6, 0.039, 0.170, 0.358, 220.0, 95.0),
+        ("L6-7", b6, b7, 0.0119, 0.1008, 0.209, 250.0, 58.0),
+        ("L7-8", b7, b8, 0.0085, 0.072, 0.149, 250.0, 42.0),
+        ("L8-9", b8, b9, 0.032, 0.161, 0.306, 220.0, 88.0),
+    ];
+    for (name, f, t, r, x, b, rate, len) in lines {
+        let id = p.alloc_id();
+        p.branches.push(Branch::line(id, name, f, t, r, x, b, rate, len));
+    }
+
+    let loads = [
+        ("Load A", b5, 125.0, 50.0),
+        ("Load B", b6, 90.0, 30.0),
+        ("Load C", b8, 100.0, 35.0),
+    ];
+    for (name, bus, pmw, qmvar) in loads {
+        let id = p.alloc_id();
+        p.loads.push(Load::new(id, name, bus, pmw, qmvar));
+    }
+
+    p
+}
+
+/// Complete Industrial Plant (132 kV / 11 kV / 0.4 kV) showcasing every v0.1 solver.
+pub fn preset_industrial_plant() -> Project {
+    let mut p = Project::new(
+        "Industrial Plant (132/11/0.4 kV)",
+        "IEC-oriented refinery/manufacturing plant with Utility Grid, Transformers, MV/LV Switchgear, Cables, and Large Induction Motors.",
+    );
+    p.settings.frequency_hz = 50.0;
+    p.settings.base_mva = 100.0;
+    p.settings.standard = Standard::IEC;
+    p.settings.load_flow_method = LoadFlowMethod::NewtonRaphson;
+
+    let b_grid = p.add_bus("Grid 132 kV", 132.0, BusType::Slack, -100.0, -260.0);
+    let b_mv1 = p.add_bus("MV Main 11 kV", 11.0, BusType::PQ, -260.0, 0.0);
+    let b_mv2 = p.add_bus("MV Process 11 kV", 11.0, BusType::PQ, 260.0, 0.0);
+    let b_lv1 = p.add_bus("LV MCC-1 0.4 kV", 0.4, BusType::PQ, -260.0, 260.0);
+    let b_lv2 = p.add_bus("LV MCC-2 0.4 kV", 0.4, BusType::PQ, 260.0, 260.0);
+
+    if let Some(bus) = p.find_bus_mut(b_grid) {
+        bus.v_set_pu = 1.02;
+    }
+
+    // Utility grid with 2500 MVA short circuit capacity
+    let g_util = p.alloc_id();
+    p.generators.push(Generator::utility_grid(g_util, "Utility 132kV", b_grid, 2500.0, 0.08, 1.02));
+
+    // Backup/Captive generator on MV Main
+    let g_cap = p.alloc_id();
+    p.generators.push(Generator::new(g_cap, "GTG-1 (6 MVA)", b_mv1, 3.8, 6.0, 1.0));
+
+    // Main step-down transformer 132/11 kV, 25 MVA, Z=10% -> on 100 MVA base: X=0.40 pu
+    let t_main = p.alloc_id();
+    p.branches.push(Branch::transformer(t_main, "TR-1 (25 MVA)", b_grid, b_mv1, 0.025, 0.40, 25.0, 1.0));
+
+    // MV Feeder cable between MV Main and MV Process (11 kV, 3x240 mm2 Cu XLPE, 0.45 km)
+    let mv_cable = CableSpec {
+        material: ConductorMaterial::Copper,
+        insulation: InsulationType::XLPE,
+        install_method: InstallMethod::DirectBuried,
+        cross_section_mm2: 240.0,
+        parallel_runs: 2,
+        ambient_temp_c: 35.0,
+        grouping_factor: 0.90,
+        soil_factor: 1.0,
+        fault_clearing_time_s: 0.15,
+        power_factor: 0.88,
+    };
+    let c_mv = p.alloc_id();
+    p.branches.push(Branch::cable(c_mv, "CBL-MV1 (2x240)", b_mv1, b_mv2, 0.015, 0.032, 0.004, 14.0, 0.45, mv_cable));
+
+    // Distribution transformers 11/0.4 kV, 2.0 MVA, Z=6% -> on 100 MVA base: X=3.0 pu
+    let t_lv1 = p.alloc_id();
+    p.branches.push(Branch::transformer(t_lv1, "TR-2 (2 MVA)", b_mv1, b_lv1, 0.48, 3.0, 2.0, 1.0));
+
+    let t_lv2 = p.alloc_id();
+    p.branches.push(Branch::transformer(t_lv2, "TR-3 (2 MVA)", b_mv2, b_lv2, 0.48, 3.0, 2.0, 1.0));
+
+    // Loads
+    let l1 = p.alloc_id();
+    p.loads.push(Load::new(l1, "Plant Base MV", b_mv1, 4.2, 2.1));
+    let l2 = p.alloc_id();
+    p.loads.push(Load::new(l2, "Refinery Unit", b_mv2, 3.6, 1.8));
+    let l3 = p.alloc_id();
+    p.loads.push(Load::new(l3, "HVAC & Lighting", b_lv1, 0.85, 0.42));
+    let l4 = p.alloc_id();
+    p.loads.push(Load::new(l4, "Packaging Line", b_lv2, 0.72, 0.36));
+
+    // Large Motors (used in Load Flow, Short Circuit contribution, & Motor Starting!)
+    let m1 = p.alloc_id();
+    p.motors.push(Motor::new(m1, "M-1 Compressor (2.5MW)", b_mv2, 2500.0, 0.955, 0.88, 6.0));
+    let m2 = p.alloc_id();
+    p.motors.push(Motor::new(m2, "M-2 Feed Pump (315kW)", b_lv1, 315.0, 0.94, 0.86, 6.5));
+    let m3 = p.alloc_id();
+    p.motors.push(Motor::new(m3, "M-3 Blower (250kW)", b_lv2, 250.0, 0.935, 0.85, 6.2));
+
+    // Protective Relays (for TCC coordination)
+    let r1 = p.alloc_id();
+    p.relays.push(ProtectiveDevice::new(r1, "R-51 Incomer 11kV", b_mv1, 800.0, 0.25, RelayCurve::IecStandardInverse));
+    let r2 = p.alloc_id();
+    p.relays.push(ProtectiveDevice::new(r2, "R-51 Feeder MV2", b_mv2, 400.0, 0.14, RelayCurve::IecVeryInverse));
+    let r3 = p.alloc_id();
+    p.relays.push(ProtectiveDevice::new(r3, "R-51 LV MCC-1", b_lv1, 1600.0, 0.10, RelayCurve::IecExtremelyInverse));
+
+    p
+}
+
+/// Classic IEEE 14-Bus Transmission Benchmark (138 / 69 / 13.8 kV, 100 MVA base).
+pub fn preset_ieee_14_bus() -> Project {
+    let mut p = Project::new(
+        "IEEE 14-Bus Benchmark",
+        "Standard IEEE 14-bus American Electric Power test system (100 MVA base).",
+    );
+    p.settings.frequency_hz = 60.0;
+    p.settings.base_mva = 100.0;
+    p.settings.standard = Standard::IEEE;
+
+    let coords: &[(&str, f64, BusType, f32, f32, f64)] = &[
+        ("Bus 1 (Slack)", 138.0, BusType::Slack, -440.0, 180.0, 1.06),
+        ("Bus 2 (Gen)", 138.0, BusType::PV, -140.0, 180.0, 1.045),
+        ("Bus 3 (Cond)", 138.0, BusType::PV, 200.0, 180.0, 1.01),
+        ("Bus 4 (HV)", 138.0, BusType::PQ, 120.0, 20.0, 1.0),
+        ("Bus 5 (HV)", 138.0, BusType::PQ, -200.0, 20.0, 1.0),
+        ("Bus 6 (Cond)", 69.0, BusType::PV, -220.0, -140.0, 1.07),
+        ("Bus 7 (Tie)", 69.0, BusType::PQ, 120.0, -110.0, 1.0),
+        ("Bus 8 (Cond)", 18.0, BusType::PV, 340.0, -110.0, 1.09),
+        ("Bus 9 (MV)", 69.0, BusType::PQ, 120.0, -210.0, 1.0),
+        ("Bus 10 (MV)", 69.0, BusType::PQ, 0.0, -280.0, 1.0),
+        ("Bus 11 (MV)", 69.0, BusType::PQ, -160.0, -260.0, 1.0),
+        ("Bus 12 (MV)", 69.0, BusType::PQ, -380.0, -200.0, 1.0),
+        ("Bus 13 (MV)", 69.0, BusType::PQ, -360.0, -300.0, 1.0),
+        ("Bus 14 (MV)", 69.0, BusType::PQ, -40.0, -340.0, 1.0),
+    ];
+    let mut ids = Vec::with_capacity(14);
+    for &(name, kv, bt, x, y, vset) in coords {
+        let id = p.add_bus(name, kv, bt, x, y);
+        if let Some(b) = p.find_bus_mut(id) { b.v_set_pu = vset; }
+        ids.push(id);
+    }
+
+    let gens = [
+        ("G1 Slack", 0, 232.4, 300.0, 1.06),
+        ("G2 Unit", 1, 40.0, 120.0, 1.045),
+        ("SC-3", 2, 0.0, 60.0, 1.01),
+        ("SC-6", 5, 0.0, 50.0, 1.07),
+        ("SC-8", 7, 0.0, 50.0, 1.09),
+    ];
+    for (nm, idx, pmw, mva, vset) in gens {
+        let id = p.alloc_id();
+        p.generators.push(Generator::new(id, nm, ids[idx], pmw, mva, vset));
+    }
+
+    let branches = [
+        (0, 1, 0.01938, 0.05917, 0.0528, false),
+        (0, 4, 0.05403, 0.22304, 0.0492, false),
+        (1, 2, 0.04699, 0.19797, 0.0438, false),
+        (1, 3, 0.05811, 0.17632, 0.0340, false),
+        (1, 4, 0.05695, 0.17388, 0.0346, false),
+        (2, 3, 0.06701, 0.17103, 0.0128, false),
+        (3, 4, 0.01335, 0.04211, 0.0, false),
+        (3, 6, 0.0, 0.20912, 0.0, true),
+        (3, 8, 0.0, 0.55618, 0.0, true),
+        (4, 5, 0.0, 0.25202, 0.0, true),
+        (5, 10, 0.09498, 0.19890, 0.0, false),
+        (5, 11, 0.12291, 0.25581, 0.0, false),
+        (5, 12, 0.06615, 0.13027, 0.0, false),
+        (6, 7, 0.0, 0.17615, 0.0, true),
+        (6, 8, 0.0, 0.11001, 0.0, false),
+        (8, 9, 0.03181, 0.08450, 0.0, false),
+        (8, 13, 0.12711, 0.27038, 0.0, false),
+        (9, 10, 0.08205, 0.19207, 0.0, false),
+        (11, 12, 0.22092, 0.19988, 0.0, false),
+        (12, 13, 0.17093, 0.34802, 0.0, false),
+    ];
+    for (k, (f, t, r, x, b, is_tx)) in branches.into_iter().enumerate() {
+        let id = p.alloc_id();
+        if is_tx {
+            p.branches.push(Branch::transformer(id, format!("T{}-{}", f + 1, t + 1), ids[f], ids[t], r, x, 100.0, 1.0));
+        } else {
+            p.branches.push(Branch::line(id, format!("L{}-{} ({})", f + 1, t + 1, k + 1), ids[f], ids[t], r, x, b, 150.0, 25.0));
+        }
+    }
+
+    let loads = [
+        (1, 21.7, 12.7), (2, 94.2, 19.0), (3, 47.8, -3.9), (4, 7.6, 1.6),
+        (5, 11.2, 7.5), (8, 29.5, 16.6), (9, 9.0, 5.8), (10, 3.5, 1.8),
+        (11, 6.1, 1.6), (12, 13.5, 5.8), (13, 14.9, 5.0),
+    ];
+    for (idx, pmw, qmvar) in loads {
+        let id = p.alloc_id();
+        p.loads.push(Load::new(id, format!("Load {}", idx + 1), ids[idx], pmw, qmvar));
+    }
+    p
+}

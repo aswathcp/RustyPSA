@@ -1,0 +1,25 @@
+[package]
+name = "rustypsa-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Modern GPU-accelerated eframe/egui desktop UI for RustyPSA"
+
+[[bin]]
+name = "rustypsa"
+path = "src/main.rs"
+
+[dependencies]
+rustypsa-core = { path = "../rustypsa-core" }
+rustypsa-solver = { path = "../rustypsa-solver" }
+eframe.workspace = true
+egui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rfd.workspace = true
+image.workspace = true
+rust_xlsxwriter.workspace = true
+chrono.workspace = true
+
+[build-dependencies]
+winresource.workspace = true

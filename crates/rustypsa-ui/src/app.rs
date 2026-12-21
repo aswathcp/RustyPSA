@@ -1,0 +1,824 @@
+use rustypsa_core::{
+    preset_ieee_14_bus, preset_ieee_5_bus, preset_ieee_9_bus, preset_industrial_plant,
+    BREAKER_RATINGS_KA, CABLE_LIBRARY, Project, ShortCircuitCase, Standard, TRANSFORMER_LIBRARY,
+};
+use rustypsa_solver::{
+    compute_network_health_full, run_arc_flash, run_cable_sizing, run_contingency, run_dc_pq_rel,
+    run_design_ext, run_eigenvalue, run_grid_code, run_grounding, run_harmonics, run_load_flow,
+    run_motor_starting, run_opf, run_planning, run_pv_curve, run_short_circuit,
+    run_solver_crosscheck, run_tcc, run_time_series, run_transient_stability, ArcFlashResult,
+    CableSizingResult, ContingencyResult, CrossCheckResult, DcPqRelResult, DesignExtResult,
+    EigenvalueResult, GridCodeResult, GroundingResult, HarmonicsResult, LoadFlowResult,
+    MotorStartingResult, NetworkHealth, OpfResult, PlanningResult, PvCurveResult,
+    ShortCircuitResult, StabilityResult, TccResult, TimeSeriesResult,
+};
+
+use crate::{
+    panels,
+    reports::{export_excel, export_pdf, ReportBundle},
+    sld_canvas::{Selection, SldCanvas, ToolMode},
+    splash::SplashScreen,
+    theme::ThemeKind,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResultTab {
+    LoadFlow,
+    Contingency,
+    TimeSeries,
+    Opf,
+    ShortCircuit,
+    ArcFlash,
+    Tcc,
+    PvCurve,
+    MotorStarting,
+    Stability,
+    Eigenvalue,
+    GridCode,
+    Harmonics,
+    CableSizing,
+    Design,
+    Grounding,
+    DcPqRel,
+    Planning,
+    LoadList,
+    Log,
+}
+
+impl ResultTab {
+    pub const ALL: [ResultTab; 20] = [
+        ResultTab::LoadFlow,
+        ResultTab::Contingency,
+        ResultTab::TimeSeries,
+        ResultTab::Opf,
+        ResultTab::ShortCircuit,
+        ResultTab::ArcFlash,
+        ResultTab::Tcc,
+        ResultTab::PvCurve,
+        ResultTab::MotorStarting,
+        ResultTab::Stability,
+        ResultTab::Eigenvalue,
+        ResultTab::GridCode,
+        ResultTab::Harmonics,
+        ResultTab::CableSizing,
+        ResultTab::Design,
+        ResultTab::Grounding,
+        ResultTab::DcPqRel,
+        ResultTab::Planning,
+        ResultTab::LoadList,
+        ResultTab::Log,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ResultTab::LoadFlow => "Load Flow",
+            ResultTab::Contingency => "N-1",
+            ResultTab::TimeSeries => "Time Series",
+            ResultTab::Opf => "OPF",
+            ResultTab::ShortCircuit => "Short Circuit",
+            ResultTab::ArcFlash => "Arc Flash",
+            ResultTab::Tcc => "TCC / Relay",
+            ResultTab::PvCurve => "P-V Curve",
+            ResultTab::MotorStarting => "Motor Start",
+            ResultTab::Stability => "Stability",
+            ResultTab::Eigenvalue => "Eigenvalues",
+            ResultTab::GridCode => "Grid Code",
+            ResultTab::Harmonics => "Harmonics",
+            ResultTab::CableSizing => "Cables",
+            ResultTab::Design => "Design / 21 / CT",
+            ResultTab::Grounding => "Grounding",
+            ResultTab::DcPqRel => "DC / PQ / Rel.",
+            ResultTab::Planning => "Planning",
+            ResultTab::LoadList => "Load List",
+            ResultTab::Log => "Log",
+        }
+    }
+}
+
+pub struct NewProjectDraft {
+    pub open: bool,
+    pub name: String,
+    pub author: String,
+    pub company: String,
+    pub frequency_hz: f64,
+    pub base_mva: f64,
+    pub standard: Standard,
+}
+
+impl Default for NewProjectDraft {
+    fn default() -> Self {
+        Self {
+            open: false,
+            name: "Untitled Power System".to_string(),
+            author: "Engineer".to_string(),
+            company: "RustyPSA Studio".to_string(),
+            frequency_hz: 50.0,
+            base_mva: 100.0,
+            standard: Standard::IEC,
+        }
+    }
+}
+
+pub struct RustyPsaApp {
+    pub project: Project,
+    pub current_file: Option<std::path::PathBuf>,
+    pub dirty: bool,
+    pub undo_stack: Vec<Project>,
+    pub redo_stack: Vec<Project>,
+    pub new_dialog: NewProjectDraft,
+    pub params_dialog_open: bool,
+    pub library_open: bool,
+    pub health_dashboard_open: bool,
+    pub sc_dashboard_open: bool,
+    pub af_dashboard_open: bool,
+    pub crosscheck_open: bool,
+    pub sim_anim_until: f64,
+    pub health: Option<NetworkHealth>,
+    pub crosscheck: Option<CrossCheckResult>,
+    pub plan_result: Option<PlanningResult>,
+    pub design_result: Option<DesignExtResult>,
+    pub dc_pq_rel_result: Option<DcPqRelResult>,
+    pub theme: ThemeKind,
+    pub splash: SplashScreen,
+    pub canvas: SldCanvas,
+    pub selection: Selection,
+    pub active_tab: ResultTab,
+    pub lf_result: Option<LoadFlowResult>,
+    pub sc_result: Option<ShortCircuitResult>,
+    pub af_result: Option<ArcFlashResult>,
+    pub ms_result: Option<MotorStartingResult>,
+    pub cs_result: Option<CableSizingResult>,
+    pub harm_result: Option<HarmonicsResult>,
+    pub tcc_result: Option<TccResult>,
+    pub stab_result: Option<StabilityResult>,
+    pub gnd_result: Option<GroundingResult>,
+    pub cont_result: Option<ContingencyResult>,
+    pub ts_result: Option<TimeSeriesResult>,
+    pub pv_result: Option<PvCurveResult>,
+    pub opf_result: Option<OpfResult>,
+    pub eigen_result: Option<EigenvalueResult>,
+    pub gc_result: Option<GridCodeResult>,
+    pub last_error: Option<String>,
+    pub status_toast: Option<(String, f64)>,
+    pub log_lines: Vec<String>,
+    pub request_fit: bool,
+    pub icon_texture: Option<egui::TextureHandle>,
+}
+
+impl RustyPsaApp {
+    pub fn new(cc: &eframe::CreationContext<'_>, icon_rgba: Option<(Vec<u8>, u32, u32)>) -> Self {
+        let theme = ThemeKind::ObsidianDark;
+        theme.apply(&cc.egui_ctx);
+
+        let icon_texture = icon_rgba.map(|(rgba, w, h)| {
+            let img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+            cc.egui_ctx.load_texture("rustypsa_icon", img, egui::TextureOptions::LINEAR)
+        });
+
+        let mut app = Self {
+            project: preset_industrial_plant(),
+            current_file: None,
+            dirty: false,
+            undo_stack: Vec::new(),
+            redo_stack: Vec::new(),
+            new_dialog: NewProjectDraft::default(),
+            params_dialog_open: false,
+            library_open: false,
+            health_dashboard_open: true,
+            sc_dashboard_open: false,
+            af_dashboard_open: false,
+            crosscheck_open: false,
+            sim_anim_until: 0.0,
+            health: None,
+            crosscheck: None,
+            plan_result: None,
+            design_result: None,
+            dc_pq_rel_result: None,
+            theme,
+            splash: SplashScreen::new(),
+            canvas: SldCanvas::new(),
+            selection: Selection::None,
+            active_tab: ResultTab::LoadFlow,
+            lf_result: None,
+            sc_result: None,
+            af_result: None,
+            ms_result: None,
+            cs_result: None,
+            harm_result: None,
+            tcc_result: None,
+            stab_result: None,
+            gnd_result: None,
+            cont_result: None,
+            ts_result: None,
+            pv_result: None,
+            opf_result: None,
+            eigen_result: None,
+            gc_result: None,
+            last_error: None,
+            status_toast: None,
+            log_lines: Vec::new(),
+            request_fit: true,
+            icon_texture,
+        };
+        app.log(format!(
+            "{} v{} initialized ({} analysis modules ready).",
+            rustypsa_core::APP_NAME,
+            rustypsa_core::APP_VERSION,
+            ResultTab::ALL.len() - 1
+        ));
+        app.run_all_analyses();
+        app
+    }
+
+    pub fn push_undo(&mut self) {
+        self.undo_stack.push(self.project.clone());
+        if self.undo_stack.len() > 40 {
+            self.undo_stack.remove(0);
+        }
+        self.redo_stack.clear();
+        self.dirty = true;
+    }
+
+    pub fn undo(&mut self) {
+        if let Some(prev) = self.undo_stack.pop() {
+            self.redo_stack.push(self.project.clone());
+            self.project = prev;
+            self.selection = Selection::None;
+            self.dirty = true;
+            self.run_all_analyses();
+        }
+    }
+
+    pub fn redo(&mut self) {
+        if let Some(next) = self.redo_stack.pop() {
+            self.undo_stack.push(self.project.clone());
+            self.project = next;
+            self.selection = Selection::None;
+            self.dirty = true;
+            self.run_all_analyses();
+        }
+    }
+
+    pub fn log(&mut self, msg: impl Into<String>) {
+        self.log_lines.push(msg.into());
+        if self.log_lines.len() > 250 {
+            self.log_lines.remove(0);
+        }
+    }
+
+    pub fn toast(&mut self, ctx: &egui::Context, msg: impl Into<String>) {
+        let now = ctx.input(|i| i.time);
+        self.status_toast = Some((msg.into(), now + 3.5));
+    }
+
+    pub fn trigger_sim_animation(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        self.sim_anim_until = now + 0.75;
+        ctx.request_repaint();
+    }
+
+    pub fn create_blank_project(&mut self) {
+        let d = &self.new_dialog;
+        let mut p = Project::new(d.name.trim(), "Custom power system model created in RustyPSA.");
+        p.settings.author = d.author.clone();
+        p.settings.company = d.company.clone();
+        p.settings.frequency_hz = d.frequency_hz;
+        p.settings.base_mva = d.base_mva;
+        p.settings.standard = d.standard;
+        self.project = p;
+        self.current_file = None;
+        self.dirty = true;
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        self.selection = Selection::None;
+        self.canvas.set_tool(ToolMode::AddBus);
+        self.request_fit = true;
+        self.lf_result = None;
+        self.sc_result = None;
+        self.af_result = None;
+        self.ms_result = None;
+        self.cs_result = None;
+        self.harm_result = None;
+        self.tcc_result = None;
+        self.stab_result = None;
+        self.gnd_result = None;
+        self.cont_result = None;
+        self.ts_result = None;
+        self.pv_result = None;
+        self.opf_result = None;
+        self.eigen_result = None;
+        self.gc_result = None;
+        self.log(format!("Created blank project '{}'. Click or drag elements onto the canvas.", self.project.name));
+    }
+
+    pub fn load_preset(&mut self, idx: usize) {
+        self.project = match idx {
+            0 => preset_industrial_plant(),
+            1 => preset_ieee_9_bus(),
+            2 => preset_ieee_14_bus(),
+            _ => preset_ieee_5_bus(),
+        };
+        self.current_file = None;
+        self.dirty = false;
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        self.selection = Selection::None;
+        self.canvas.set_tool(ToolMode::Select);
+        self.request_fit = true;
+        self.log(format!("Loaded preset: {}", self.project.name));
+        self.run_all_analyses();
+    }
+
+    pub fn auto_layout(&mut self) {
+        if self.project.buses.is_empty() { return; }
+        self.push_undo();
+        let (mut hv, mut mv, mut lv) = (Vec::new(), Vec::new(), Vec::new());
+        for (i, b) in self.project.buses.iter().enumerate() {
+            if b.nominal_kv >= 66.0 { hv.push(i); }
+            else if b.nominal_kv >= 1.0 { mv.push(i); }
+            else { lv.push(i); }
+        }
+        for (indices, y) in [(hv, -260.0_f32), (mv, 0.0_f32), (lv, 260.0_f32)] {
+            let count = indices.len() as f32;
+            for (k, idx) in indices.into_iter().enumerate() {
+                self.project.buses[idx].x = (k as f32 - (count - 1.0) * 0.5) * 440.0;
+                self.project.buses[idx].y = y;
+            }
+        }
+        self.request_fit = true;
+        self.log("Applied automatic voltage-tier layout (HV -> MV -> LV).");
+    }
+
+    pub fn run_all_analyses(&mut self) {
+        self.last_error = None;
+        if self.project.buses.is_empty() { return; }
+
+        match run_load_flow(&self.project) {
+            Ok(res) => {
+                self.log(format!("Load Flow ({}): converged={} ({} iter, {} us), loss={:.3} MW", res.method.label(), res.converged, res.iterations, res.solve_time_us, res.total_loss_mw));
+                self.lf_result = Some(res);
+            }
+            Err(e) => {
+                self.last_error = Some(e.to_string());
+                self.log(format!("Load Flow error: {e}"));
+                self.lf_result = None;
+            }
+        }
+
+        match run_short_circuit(&self.project) {
+            Ok(sc) => {
+                self.af_result = Some(run_arc_flash(&self.project, &sc));
+                self.tcc_result = Some(run_tcc(&self.project, Some(&sc)));
+                self.gnd_result = Some(run_grounding(&self.project, Some(&sc)));
+                self.gc_result = Some(run_grid_code(&self.project, Some(&sc)));
+                self.sc_result = Some(sc);
+            }
+            Err(e) => {
+                self.log(format!("Short Circuit error: {e}"));
+                self.sc_result = None;
+                self.af_result = None;
+                self.tcc_result = Some(run_tcc(&self.project, None));
+                self.gnd_result = Some(run_grounding(&self.project, None));
+                self.gc_result = Some(run_grid_code(&self.project, None));
+            }
+        }
+
+        self.ms_result = run_motor_starting(&self.project).ok();
+        self.cs_result = Some(run_cable_sizing(&self.project, self.lf_result.as_ref(), self.sc_result.as_ref()));
+        self.harm_result = run_harmonics(&self.project, self.lf_result.as_ref()).ok();
+        self.stab_result = Some(run_transient_stability(&self.project, self.lf_result.as_ref()));
+        self.cont_result = Some(run_contingency(&self.project));
+        self.ts_result = Some(run_time_series(&self.project));
+        self.pv_result = Some(run_pv_curve(&self.project));
+        self.opf_result = Some(run_opf(&self.project));
+        self.eigen_result = Some(run_eigenvalue(&self.project));
+        self.plan_result = Some(run_planning(&self.project, self.lf_result.as_ref(), self.sc_result.as_ref()));
+        self.design_result = Some(run_design_ext(&self.project, self.lf_result.as_ref(), self.sc_result.as_ref()));
+        self.dc_pq_rel_result = Some(run_dc_pq_rel(&self.project, self.lf_result.as_ref()));
+        self.health = Some(compute_network_health_full(
+            &self.project,
+            self.lf_result.as_ref(),
+            self.sc_result.as_ref(),
+            self.af_result.as_ref(),
+            self.cont_result.as_ref(),
+            self.harm_result.as_ref(),
+            self.pv_result.as_ref(),
+            self.stab_result.as_ref(),
+            self.gnd_result.as_ref(),
+        ));
+        self.crosscheck = Some(run_solver_crosscheck(&self.project));
+    }
+
+    pub fn open_project_dialog(&mut self, ctx: &egui::Context) {
+        if let Some(path) = rfd::FileDialog::new().add_filter("RustyPSA Project (*.rpsa)", &["rpsa", "json"]).pick_file() {
+            match std::fs::read_to_string(&path).and_then(|s| Project::from_json_str(&s).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))) {
+                Ok(proj) => {
+                    self.project = proj;
+                    self.current_file = Some(path.clone());
+                    self.dirty = false;
+                    self.undo_stack.clear();
+                    self.redo_stack.clear();
+                    self.selection = Selection::None;
+                    self.request_fit = true;
+                    self.log(format!("Opened project: {}", path.display()));
+                    self.toast(ctx, format!("Opened {}", path.file_name().unwrap_or_default().to_string_lossy()));
+                    self.run_all_analyses();
+                }
+                Err(e) => {
+                    self.last_error = Some(format!("Failed to open project: {e}"));
+                    self.toast(ctx, format!("Open ERROR: {e}"));
+                }
+            }
+        }
+    }
+
+    pub fn save_project(&mut self, ctx: &egui::Context, save_as: bool) {
+        let target = if !save_as { self.current_file.clone() } else { None }.or_else(|| {
+            let safe_name = sanitize_filename(&self.project.name);
+            rfd::FileDialog::new().set_file_name(format!("{safe_name}.rpsa")).add_filter("RustyPSA Project (*.rpsa)", &["rpsa"]).save_file()
+        });
+        if let Some(path) = target {
+            match self.project.to_rpsa_json().and_then(|json| std::fs::write(&path, json).map_err(rustypsa_core::CoreError::Io)) {
+                Ok(()) => {
+                    self.current_file = Some(path.clone());
+                    self.dirty = false;
+                    self.log(format!("Saved project: {}", path.display()));
+                    self.toast(ctx, format!("Saved {}", path.file_name().unwrap_or_default().to_string_lossy()));
+                }
+                Err(e) => {
+                    self.last_error = Some(format!("Failed to save project: {e}"));
+                    self.toast(ctx, format!("Save ERROR: {e}"));
+                }
+            }
+        }
+    }
+
+    fn report_bundle(&self) -> ReportBundle<'_> {
+        ReportBundle {
+            project: &self.project,
+            health: self.health.as_ref(),
+            lf: self.lf_result.as_ref(),
+            sc: self.sc_result.as_ref(),
+            af: self.af_result.as_ref(),
+            ms: self.ms_result.as_ref(),
+            cs: self.cs_result.as_ref(),
+            harm: self.harm_result.as_ref(),
+            tcc: self.tcc_result.as_ref(),
+            stab: self.stab_result.as_ref(),
+            gnd: self.gnd_result.as_ref(),
+            cont: self.cont_result.as_ref(),
+            ts: self.ts_result.as_ref(),
+            pv: self.pv_result.as_ref(),
+            opf: self.opf_result.as_ref(),
+            eigen: self.eigen_result.as_ref(),
+            gc: self.gc_result.as_ref(),
+            plan: self.plan_result.as_ref(),
+        }
+    }
+
+    pub fn export_excel_dialog(&mut self, ctx: &egui::Context) {
+        let safe_name = sanitize_filename(&self.project.name);
+        if let Some(mut path) = rfd::FileDialog::new().set_file_name(format!("{safe_name}_report.xlsx")).add_filter("Excel Workbook (*.xlsx)", &["xlsx"]).save_file() {
+            if path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase() != "xlsx" {
+                path.set_extension("xlsx");
+            }
+            if let Some(parent) = path.parent() { let _ = std::fs::create_dir_all(parent); }
+            let res = export_excel(&path, &self.report_bundle());
+            match res {
+                Ok(()) => {
+                    self.log(format!("Exported Excel report: {}", path.display()));
+                    self.toast(ctx, format!("Saved Excel: {}", path.file_name().unwrap_or_default().to_string_lossy()));
+                }
+                Err(e) => {
+                    self.last_error = Some(format!("Excel export failed: {e}"));
+                    self.toast(ctx, format!("Excel ERROR: {e}"));
+                }
+            }
+        }
+    }
+
+    pub fn export_pdf_dialog(&mut self, ctx: &egui::Context) {
+        let safe_name = sanitize_filename(&self.project.name);
+        if let Some(mut path) = rfd::FileDialog::new().set_file_name(format!("{safe_name}_report.pdf")).add_filter("PDF Report (*.pdf)", &["pdf"]).save_file() {
+            if path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase() != "pdf" {
+                path.set_extension("pdf");
+            }
+            if let Some(parent) = path.parent() { let _ = std::fs::create_dir_all(parent); }
+            let res = export_pdf(&path, &self.report_bundle());
+            match res {
+                Ok(()) => {
+                    self.log(format!("Exported PDF report: {}", path.display()));
+                    self.toast(ctx, format!("Saved PDF: {}", path.file_name().unwrap_or_default().to_string_lossy()));
+                }
+                Err(e) => {
+                    self.last_error = Some(format!("PDF export failed: {e}"));
+                    self.toast(ctx, format!("PDF ERROR: {e}"));
+                }
+            }
+        }
+    }
+
+    pub fn export_af_labels_dialog(&mut self, ctx: &egui::Context) {
+        let Some(af) = self.af_result.clone() else {
+            self.toast(ctx, "Run analysis first to generate Arc Flash labels.");
+            return;
+        };
+        let safe_name = sanitize_filename(&self.project.name);
+        if let Some(mut path) = rfd::FileDialog::new()
+            .set_file_name(format!("{safe_name}_arc_flash_labels.pdf"))
+            .add_filter("PDF Labels (*.pdf)", &["pdf"])
+            .save_file()
+        {
+            if path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase() != "pdf" {
+                path.set_extension("pdf");
+            }
+            if let Some(parent) = path.parent() { let _ = std::fs::create_dir_all(parent); }
+            match crate::reports::export_arc_flash_labels_pdf(&path, &self.project, &af) {
+                Ok(()) => {
+                    self.log(format!("Exported Arc Flash labels: {}", path.display()));
+                    self.toast(ctx, "Printable NFPA 70E Arc Flash labels saved!");
+                }
+                Err(e) => self.toast(ctx, format!("Label export ERROR: {e}")),
+            }
+        }
+    }
+
+    pub fn delete_selection(&mut self) {
+        match self.selection {
+            Selection::Bus(id) => { self.push_undo(); self.project.remove_bus(id); }
+            Selection::Branch(id) => { self.push_undo(); self.project.remove_branch(id); }
+            Selection::Generator(id) => { self.push_undo(); self.project.remove_generator(id); }
+            Selection::Load(id) => { self.push_undo(); self.project.remove_load(id); }
+            Selection::Motor(id) => { self.push_undo(); self.project.remove_motor(id); }
+            Selection::Relay(id) => { self.push_undo(); self.project.remove_relay(id); }
+            Selection::None => return,
+        }
+        self.selection = Selection::None;
+        self.run_all_analyses();
+    }
+}
+
+impl eframe::App for RustyPsaApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let p = self.theme.palette();
+
+        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Z)) { self.undo(); }
+        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Y)) { self.redo(); }
+        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::S)) { self.save_project(ctx, false); }
+        if ctx.input(|i| i.key_pressed(egui::Key::Delete)) && !ctx.wants_keyboard_input() { self.delete_selection(); }
+
+        egui::TopBottomPanel::top("top_toolbar")
+            .frame(egui::Frame::NONE.fill(p.bg_panel).inner_margin(egui::Margin::symmetric(10, 7)).stroke(egui::Stroke::new(1.0_f32, p.border)))
+            .show(ctx, |ui| panels::toolbar::draw_toolbar(self, ui));
+
+        egui::SidePanel::left("left_sidebar")
+            .resizable(true).default_width(225.0).width_range(185.0..=330.0)
+            .frame(egui::Frame::NONE.fill(p.bg_panel).inner_margin(egui::Margin::same(10)).stroke(egui::Stroke::new(1.0_f32, p.border)))
+            .show(ctx, |ui| panels::sidebar::draw_sidebar(self, ui));
+
+        egui::SidePanel::right("right_inspector")
+            .resizable(true).default_width(260.0).width_range(220.0..=390.0)
+            .frame(egui::Frame::NONE.fill(p.bg_panel).inner_margin(egui::Margin::same(10)).stroke(egui::Stroke::new(1.0_f32, p.border)))
+            .show(ctx, |ui| panels::inspector::draw_inspector(self, ui));
+
+        egui::TopBottomPanel::bottom("bottom_results")
+            .resizable(true).default_height(265.0).height_range(140.0..=520.0)
+            .frame(egui::Frame::NONE.fill(p.bg_panel).inner_margin(egui::Margin::same(10)).stroke(egui::Stroke::new(1.0_f32, p.border)))
+            .show(ctx, |ui| panels::results::draw_results(self, ui));
+
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(p.bg_canvas)).show(ctx, |ui| {
+            if self.request_fit {
+                self.canvas.fit_to_project(&self.project, ui.available_size());
+                self.request_fit = false;
+            }
+            let before = self.project.clone();
+            let modified = self.canvas.draw(ui, &mut self.project, &mut self.selection, self.lf_result.as_ref(), self.sc_result.as_ref(), self.af_result.as_ref(), p);
+            if modified {
+                self.undo_stack.push(before);
+                if self.undo_stack.len() > 40 { self.undo_stack.remove(0); }
+                self.dirty = true;
+                self.run_all_analyses();
+            }
+        });
+
+        // New Project Modal
+        if self.new_dialog.open {
+            let mut open = self.new_dialog.open;
+            let mut create_now = false;
+            egui::Window::new("New Project").open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ctx, |ui| {
+                egui::Grid::new("new_proj_grid").num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
+                    ui.label("Project Name"); ui.text_edit_singleline(&mut self.new_dialog.name); ui.end_row();
+                    ui.label("Author"); ui.text_edit_singleline(&mut self.new_dialog.author); ui.end_row();
+                    ui.label("Company"); ui.text_edit_singleline(&mut self.new_dialog.company); ui.end_row();
+                    ui.label("Frequency (Hz)");
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut self.new_dialog.frequency_hz, 50.0, "50 Hz");
+                        ui.selectable_value(&mut self.new_dialog.frequency_hz, 60.0, "60 Hz");
+                    });
+                    ui.end_row();
+                    ui.label("Base MVA"); ui.add(egui::DragValue::new(&mut self.new_dialog.base_mva).range(1.0..=1000.0)); ui.end_row();
+                    ui.label("Standard");
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut self.new_dialog.standard, Standard::IEC, "IEC");
+                        ui.selectable_value(&mut self.new_dialog.standard, Standard::IEEE, "IEEE");
+                    });
+                    ui.end_row();
+                });
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if ui.button(egui::RichText::new("Create Blank Project").strong().color(p.accent)).clicked() { create_now = true; }
+                    if ui.button("Cancel").clicked() { self.new_dialog.open = false; }
+                });
+            });
+            self.new_dialog.open = open;
+            if create_now { self.new_dialog.open = false; self.create_blank_project(); }
+        }
+
+        // Study Parameters Modal (Electrisim/ETAP style!)
+        if self.params_dialog_open {
+            let mut open = self.params_dialog_open;
+            let mut calc_now = false;
+            egui::Window::new("Calculation & Study Parameters").open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ctx, |ui| {
+                ui.label(egui::RichText::new("Short Circuit (IEC 60909 / ANSI C37)").strong().color(p.accent));
+                let scp = &mut self.project.settings.short_circuit;
+                egui::Grid::new("sc_params_grid").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+                    ui.label("Standard");
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut self.project.settings.standard, Standard::IEC, "IEC 60909");
+                        ui.selectable_value(&mut self.project.settings.standard, Standard::IEEE, "ANSI/IEEE C37");
+                    });
+                    ui.end_row();
+                    ui.label("Case");
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut scp.case, ShortCircuitCase::Maximum, "Maximum");
+                        ui.selectable_value(&mut scp.case, ShortCircuitCase::Minimum, "Minimum");
+                    });
+                    ui.end_row();
+                    ui.label("LV Voltage Tol.");
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut scp.lv_tolerance_pct, 6.0, "6% (c=1.05)");
+                        ui.selectable_value(&mut scp.lv_tolerance_pct, 10.0, "10% (c=1.10)");
+                    });
+                    ui.end_row();
+                    ui.label("Fault Resistance Rf (Ohm)");
+                    ui.add(egui::DragValue::new(&mut scp.fault_resistance_ohm).range(0.0..=50.0).speed(0.05));
+                    ui.end_row();
+                    ui.label("Fault Reactance Xf (Ohm)");
+                    ui.add(egui::DragValue::new(&mut scp.fault_reactance_ohm).range(0.0..=50.0).speed(0.05));
+                    ui.end_row();
+                    ui.label("Clearing Time tk (s)");
+                    ui.add(egui::DragValue::new(&mut scp.clearing_time_s).range(0.02..=5.0).speed(0.05));
+                    ui.end_row();
+                    ui.label("Contact Parting t_min (ms)");
+                    ui.add(egui::DragValue::new(&mut scp.contact_parting_ms).range(10.0..=200.0).speed(2.0));
+                    ui.end_row();
+                });
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    let btn = egui::Button::new(egui::RichText::new("Calculate").strong().color(p.accent_text)).fill(p.accent);
+                    if ui.add(btn).clicked() { calc_now = true; }
+                    if ui.button("Cancel").clicked() { self.params_dialog_open = false; }
+                });
+            });
+            self.params_dialog_open = open;
+            if calc_now {
+                self.params_dialog_open = false;
+                self.trigger_sim_animation(ctx);
+                self.run_all_analyses();
+                self.toast(ctx, "All 15 studies calculated with updated parameters!");
+            }
+        }
+
+        // Brief animated "Running Simulation..." badge
+        let now = ctx.input(|i| i.time);
+        if now < self.sim_anim_until {
+            ctx.request_repaint();
+            let pct = (1.0 - (self.sim_anim_until - now) / 0.75).clamp(0.0, 1.0) as f32;
+            egui::Area::new(egui::Id::new("sim_anim")).anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 56.0)).order(egui::Order::Foreground).show(ctx, |ui| {
+                egui::Frame::NONE.fill(p.bg_elevated).corner_radius(8.0).inner_margin(egui::Margin::symmetric(16, 8)).stroke(egui::Stroke::new(1.5_f32, p.accent)).show(ui, |ui| {
+                    ui.label(egui::RichText::new(format!("Running 15 Analysis Engines... {:.0}%", pct * 100.0)).strong().color(p.accent));
+                });
+            });
+        } else if let Some((ref msg, until)) = self.status_toast {
+            if now < until {
+                egui::Area::new(egui::Id::new("toast_area")).anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 56.0)).order(egui::Order::Foreground).show(ctx, |ui| {
+                    egui::Frame::NONE.fill(p.bg_elevated).corner_radius(8.0).inner_margin(egui::Margin::symmetric(14, 7)).stroke(egui::Stroke::new(1.0_f32, p.accent)).show(ui, |ui| {
+                        ui.label(egui::RichText::new(msg).color(p.text).strong());
+                    });
+                });
+            } else {
+                self.status_toast = None;
+            }
+        }
+
+        // Floating MOVABLE Dashboards (Overall, Short-Circuit, Arc Flash, Solver Cross-Check)
+        if self.health_dashboard_open {
+            if let Some(ref h) = self.health {
+                let gen_mw = self.lf_result.as_ref().map(|r| r.total_gen_mw).unwrap_or(0.0);
+                let load_mw = self.lf_result.as_ref().map(|r| r.total_load_mw).unwrap_or(0.0);
+                let loss_mw = self.lf_result.as_ref().map(|r| r.total_loss_mw).unwrap_or(0.0);
+                crate::dashboard::draw_health_window(ctx, &mut self.health_dashboard_open, h, gen_mw, load_mw, loss_mw, &mut self.selection, p);
+            }
+        }
+        if self.sc_dashboard_open {
+            if let Some(ref h) = self.health {
+                crate::dashboard::draw_sc_dashboard_window(ctx, &mut self.sc_dashboard_open, h, &mut self.selection, p);
+            }
+        }
+        if self.af_dashboard_open {
+            if let Some(ref h) = self.health {
+                crate::dashboard::draw_af_dashboard_window(ctx, &mut self.af_dashboard_open, h, &mut self.selection, p);
+            }
+        }
+
+        // Equipment Library Modal (verified IEC Cable / Transformer / Breaker catalogs)
+        if self.library_open {
+            let mut open = self.library_open;
+            let mut applied = false;
+            egui::Window::new("Equipment Library (IEC / ANSI Catalog)")
+                .open(&mut open)
+                .default_size([460.0, 390.0])
+                .resizable(true)
+                .movable(true)
+                .show(ctx, |ui| {
+                    ui.label(egui::RichText::new("Select a Bus or Branch on the SLD, then click Apply to assign verified specs.").small().color(p.text_muted));
+                    ui.add_space(6.0);
+                    ui.label(egui::RichText::new("Cables (IEC 60364)").strong().color(p.accent));
+                    for entry in CABLE_LIBRARY {
+                        ui.horizontal(|ui| {
+                            ui.label(format!("{}  ({:.0} A)", entry.name, entry.ampacity_a));
+                            if let Selection::Branch(bid) = self.selection {
+                                if ui.small_button("Apply").clicked() {
+                                    if let Some(br) = self.project.branches.iter_mut().find(|x| x.id == bid) {
+                                        br.kind = rustypsa_core::BranchKind::Cable;
+                                        br.cable.material = entry.material;
+                                        br.cable.insulation = entry.insulation;
+                                        br.cable.cross_section_mm2 = entry.size_mm2;
+                                        br.r_pu = entry.r_pu_per_km_11kv * br.length_km.max(0.1);
+                                        br.x_pu = entry.x_pu_per_km_11kv * br.length_km.max(0.1);
+                                        applied = true;
+                                    }
+                                }
+                            }
+                        });
+                    }
+                    ui.separator();
+                    ui.label(egui::RichText::new("Transformers").strong().color(p.accent_alt));
+                    for tx in TRANSFORMER_LIBRARY {
+                        ui.horizontal(|ui| {
+                            ui.label(tx.name);
+                            if let Selection::Branch(bid) = self.selection {
+                                if ui.small_button("Apply").clicked() {
+                                    if let Some(br) = self.project.branches.iter_mut().find(|x| x.id == bid) {
+                                        br.kind = rustypsa_core::BranchKind::Transformer;
+                                        br.rating_mva = tx.mva;
+                                        br.r_pu = tx.r_pu_on_100mva();
+                                        br.x_pu = tx.x_pu_on_100mva();
+                                        applied = true;
+                                    }
+                                }
+                            }
+                        });
+                    }
+                    ui.separator();
+                    ui.label(egui::RichText::new("Circuit Breaker Ratings (kA rms)").strong().color(p.ok));
+                    ui.horizontal_wrapped(|ui| {
+                        for &ka in BREAKER_RATINGS_KA {
+                            if ui.button(format!("{ka:.1} kA")).clicked() {
+                                if let Selection::Bus(id) = self.selection {
+                                    if let Some(bus) = self.project.find_bus_mut(id) {
+                                        bus.breaker_rating_ka = ka;
+                                        applied = true;
+                                    }
+                                }
+                            }
+                        }
+                    });
+                });
+            self.library_open = open;
+            if applied {
+                self.dirty = true;
+                self.run_all_analyses();
+                self.toast(ctx, "Applied catalog spec to selected element!");
+            }
+        }
+
+        // Solver Cross-Check Modal (NR vs GS parity)
+        if self.crosscheck_open {
+            if let Some(ref cc) = self.crosscheck {
+                crate::dashboard::draw_crosscheck_window(ctx, &mut self.crosscheck_open, cc, p);
+            }
+        }
+
+        self.splash.draw(ctx, p);
+    }
+}
+
+fn sanitize_filename(name: &str) -> String {
+    let out: String = name.chars().map(|c| match c {
+        'a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '_' => c,
+        _ => '_',
+    }).collect();
+    let trimmed = out.trim_matches('_');
+    if trimmed.is_empty() { "rustypsa_project".to_string() } else { trimmed.to_lowercase() }
+}

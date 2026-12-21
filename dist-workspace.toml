@@ -1,0 +1,18 @@
+[workspace]
+members = ["cargo:crates/rustypsa-ui"]
+
+# Config for 'dist' (cargo-dist) — modern installer generator used by uv, ruff, ripgrep, etc.
+[dist]
+cargo-dist-version = "0.28.0"
+ci = ["github"]
+installers = ["shell", "powershell", "msi"]
+targets = [
+    "x86_64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+]
+pr-run-mode = "plan"
+install-path = "CARGO_HOME"
+include = ["assets/icon.png", "assets/icon.ico", "assets/icon.svg", "README.md", "LICENSE-MIT", "LICENSE-APACHE"]
+allow-dirty = ["ci"]

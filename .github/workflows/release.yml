@@ -1,0 +1,86 @@
+name: Multiplatform CI & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset_prefix: RustyPSA-windows-x86_64
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            asset_prefix: RustyPSA-linux-x86_64
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            asset_prefix: RustyPSA-macos-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux GUI dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev
+
+      - name: Run solver & report tests
+        run: cargo test -p rustypsa-core -p rustypsa-solver -p rustypsa-ui
+
+      - name: Build release app
+        run: cargo build --release -p rustypsa-ui
+
+      - name: Build Windows modern installer
+        if: runner.os == 'Windows'
+        run: cargo build --release -p rustypsa-setup
+
+      - name: Package Windows artifacts
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}" } else { "v0.7.0" }
+          New-Item -ItemType Directory -Force -Path dist-ci | Out-Null
+          Copy-Item target/release/rustypsa-setup.exe "dist-ci/RustyPSA-Setup-$tag.exe"
+          Compress-Archive -Path target/release/rustypsa.exe, assets/icon.ico, assets/icon.png, README.md, LICENSE-MIT, LICENSE-APACHE -DestinationPath "dist-ci/${{ matrix.asset_prefix }}-$tag-portable.zip"
+
+      - name: Package Linux/macOS archive
+        if: runner.os != 'Windows'
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          [[ "$TAG" == v* ]] || TAG="v0.7.0"
+          mkdir -p dist-ci
+          tar -czf "dist-ci/${{ matrix.asset_prefix }}-${TAG}.tar.gz" -C target/release rustypsa -C "${{ github.workspace }}" README.md LICENSE-MIT LICENSE-APACHE assets/icon.png
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset_prefix }}
+          path: dist-ci/*
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-assets/*

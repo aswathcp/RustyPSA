@@ -1,0 +1,16 @@
+# Build outputs
+/target
+/dist/releases/*.zip
+/dist/releases/*.exe
+/dist/releases/RustyPSA-*
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+.idea/
+
+# Python cache
+__pycache__/
+*.pyc
