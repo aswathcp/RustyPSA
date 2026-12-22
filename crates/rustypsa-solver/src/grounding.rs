@@ -41,9 +41,15 @@ pub fn run_grounding(project: &Project, sc: Option<&ShortCircuitResult>) -> Grou
     let r_term = (area / std::f64::consts::PI).sqrt();
     let r_g = rho * (1.0 / l_total + (1.0 / (20.0 * area).sqrt()) * (1.0 + 1.0 / (1.0 + h * (20.0 / area).sqrt())));
 
-    // Max SLG fault current from short-circuit study (with 0.65 split factor Sf)
+    // SLG fault current at the highest-voltage HV substation bus (not a 0.4 kV LV bus!),
+    // with 0.65 split factor Sf.
     let i_slg_ka = sc
-        .and_then(|s| s.buses.iter().map(|b| b.ik_slg_ka).reduce(f64::max))
+        .and_then(|s| {
+            s.buses
+                .iter()
+                .max_by(|a, b| a.nominal_kv.partial_cmp(&b.nominal_kv).unwrap_or(std::cmp::Ordering::Equal))
+                .map(|b| b.ik_slg_ka)
+        })
         .unwrap_or(10.0);
     let i_g_a = i_slg_ka * 1000.0 * 0.65;
     let gpr = i_g_a * r_g;

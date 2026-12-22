@@ -256,4 +256,19 @@ fn phase2_regression_tests() {
     assert!(p14.branches.iter().any(|b| b.name == "T4-7" && (b.tap_ratio - 0.978).abs() < 1e-4));
     assert!(p14.branches.iter().any(|b| b.name == "T4-9" && (b.tap_ratio - 0.969).abs() < 1e-4));
     assert!(p14.branches.iter().any(|b| b.name == "T5-6" && (b.tap_ratio - 0.932).abs() < 1e-4));
+
+    // 5. Transformer vector group must affect zero-sequence SLG earth-fault current
+    let mut p_vg1 = preset_industrial_plant();
+    if let Some(tx) = p_vg1.branches.iter_mut().find(|b| b.name.starts_with("TR-1")) {
+        tx.vector_group = "YNyn0".to_string();
+    }
+    let sc_ynyn = run_short_circuit(&p_vg1).expect("SC YNyn0");
+    let slg_ynyn = sc_ynyn.buses.iter().find(|b| b.bus_name.contains("MV Main")).unwrap().ik_slg_ka;
+
+    if let Some(tx) = p_vg1.branches.iter_mut().find(|b| b.name.starts_with("TR-1")) {
+        tx.vector_group = "Dd0".to_string();
+    }
+    let sc_dd = run_short_circuit(&p_vg1).expect("SC Dd0");
+    let slg_dd = sc_dd.buses.iter().find(|b| b.bus_name.contains("MV Main")).unwrap().ik_slg_ka;
+    assert!((slg_ynyn - slg_dd).abs() > 0.05, "Vector group YNyn0 ({slg_ynyn}) vs Dd0 ({slg_dd}) must change SLG fault current");
 }

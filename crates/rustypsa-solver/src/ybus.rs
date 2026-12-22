@@ -109,10 +109,39 @@ pub fn build_sequence_ybus(
             continue;
         }
         let y_s = Complex64::new(1.0, 0.0) / z;
-        y[i * n + i] += y_s;
-        y[j * n + j] += y_s;
-        y[i * n + j] -= y_s;
-        y[j * n + i] -= y_s;
+        // Model transformer vector-group zero-sequence connections (IEC 60909 / symmetric components)
+        if matches!(seq, Sequence::Zero) && br.kind == rustypsa_core::BranchKind::Transformer {
+            let vg = br.vector_group.to_uppercase();
+            let hv_grounded = vg.starts_with("YN");
+            let lv_grounded = vg.contains("YN") && !vg.starts_with("YN")
+                || vg.starts_with("YN") && vg[2..].contains("YN");
+            let has_delta_hv = vg.starts_with('D');
+            let has_delta_lv = vg.contains('D') && !vg.starts_with('D');
+
+            if hv_grounded && lv_grounded {
+                // YNyn: zero-sequence passes directly between i and j
+                y[i * n + i] += y_s;
+                y[j * n + j] += y_s;
+                y[i * n + j] -= y_s;
+                y[j * n + i] -= y_s;
+            } else if hv_grounded && has_delta_lv {
+                // YNd: shunt to ground on HV side only (blocked to LV)
+                y[i * n + i] += y_s;
+            } else if has_delta_hv && lv_grounded {
+                // Dyn: shunt to ground on LV side only (blocked to HV)
+                y[j * n + j] += y_s;
+            } else if hv_grounded {
+                y[i * n + i] += y_s;
+            } else if lv_grounded {
+                y[j * n + j] += y_s;
+            }
+            // Yy / Dd: completely open in zero sequence
+        } else {
+            y[i * n + i] += y_s;
+            y[j * n + j] += y_s;
+            y[i * n + j] -= y_s;
+            y[j * n + i] -= y_s;
+        }
     }
 
     // Add generator & utility grid subtransient / sequence admittances
