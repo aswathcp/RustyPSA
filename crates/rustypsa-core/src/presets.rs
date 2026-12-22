@@ -212,6 +212,20 @@ pub fn preset_industrial_plant() -> Project {
     let r3 = p.alloc_id();
     p.relays.push(ProtectiveDevice::new(r3, "R-51 LV MCC-1", b_lv1, 1600.0, 0.10, RelayCurve::IecExtremelyInverse));
 
+    // Proper AC/DC bus identification: add a 480V DC Battery/UPS bus linked to LV MCC-2
+    let b_dc = p.add_bus("UPS DC Bus 0.48 kV", 0.48, BusType::PQ, 580.0, 260.0);
+    if let Some(bus) = p.find_bus_mut(b_dc) {
+        bus.system = crate::BusSystem::DC;
+        bus.breaker_rating_ka = 35.0;
+    }
+    let c_rect = p.alloc_id();
+    p.branches.push(Branch::cable(c_rect, "RECT-DC1", b_lv2, b_dc, 0.25, 0.08, 0.0, 1.0, 0.05, CableSpec::default()));
+
+    // Assign proper transformer vector groups
+    if let Some(tx1) = p.branches.iter_mut().find(|b| b.name.starts_with("TR-1")) {
+        tx1.vector_group = "YNd11".to_string();
+    }
+
     p
 }
 

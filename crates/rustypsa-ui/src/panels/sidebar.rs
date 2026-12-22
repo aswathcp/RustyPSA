@@ -16,11 +16,15 @@ pub fn draw_sidebar(app: &mut RustyPsaApp, ui: &mut Ui) {
     let tools = [
         ToolMode::Select,
         ToolMode::AddBus,
+        ToolMode::AddDcBus,
         ToolMode::ConnectLine,
         ToolMode::ConnectTransformer,
         ToolMode::ConnectCable,
         ToolMode::AddGrid,
         ToolMode::AddGen,
+        ToolMode::AddPv,
+        ToolMode::AddBess,
+        ToolMode::AddCap,
         ToolMode::AddLoad,
         ToolMode::AddMotor,
         ToolMode::AddRelay,
@@ -188,6 +192,23 @@ fn draw_tool_card(ui: &mut Ui, tool: ToolMode, active: bool, p: Palette) -> egui
         ToolMode::AddBus => {
             painter.rect_filled(Rect::from_center_size(ic, Vec2::new(16.0, 4.5)), 1.5_f32, if active { fg } else { p.bus_mv });
         }
+        ToolMode::AddDcBus => {
+            painter.rect_filled(Rect::from_center_size(ic, Vec2::new(16.0, 4.5)), 1.5_f32, if active { fg } else { p.accent_alt });
+            painter.text(ic + Vec2::new(0.0, -7.0), Align2::CENTER_CENTER, "DC", FontId::monospace(6.0), if active { fg } else { p.accent_alt });
+        }
+        ToolMode::AddPv => {
+            painter.circle_stroke(ic, 5.5_f32, Stroke::new(1.4_f32, if active { fg } else { p.warn }));
+            painter.text(ic, Align2::CENTER_CENTER, "PV", FontId::monospace(6.0), if active { fg } else { p.warn });
+        }
+        ToolMode::AddBess => {
+            let r = Rect::from_center_size(ic, Vec2::new(13.0, 10.0));
+            painter.rect_stroke(r, 1.5_f32, Stroke::new(1.4_f32, if active { fg } else { p.ok }), egui::StrokeKind::Inside);
+            painter.line_segment([ic + Vec2::new(-3.0, 0.0), ic + Vec2::new(3.0, 0.0)], Stroke::new(1.4_f32, if active { fg } else { p.ok }));
+        }
+        ToolMode::AddCap => {
+            painter.line_segment([ic + Vec2::new(-2.2, -5.5), ic + Vec2::new(-2.2, 5.5)], st);
+            painter.line_segment([ic + Vec2::new(2.2, -5.5), ic + Vec2::new(2.2, 5.5)], st);
+        }
         ToolMode::ConnectLine => {
             painter.line_segment([ic + Vec2::new(-7.0, 4.0), ic + Vec2::new(7.0, -4.0)], st);
             painter.circle_filled(ic + Vec2::new(-7.0, 4.0), 2.0_f32, fg);
@@ -233,12 +254,16 @@ fn draw_tool_card(ui: &mut Ui, tool: ToolMode, active: bool, p: Palette) -> egui
 
     let short = match tool {
         ToolMode::Select => "Select",
-        ToolMode::AddBus => "Bus",
+        ToolMode::AddBus => "AC Bus",
+        ToolMode::AddDcBus => "DC Bus",
         ToolMode::ConnectLine => "Line",
         ToolMode::ConnectTransformer => "Xfmr",
         ToolMode::ConnectCable => "Cable",
         ToolMode::AddGrid => "Grid",
         ToolMode::AddGen => "Gen",
+        ToolMode::AddPv => "PV",
+        ToolMode::AddBess => "BESS",
+        ToolMode::AddCap => "Cap",
         ToolMode::AddLoad => "Load",
         ToolMode::AddMotor => "Motor",
         ToolMode::AddRelay => "Relay",

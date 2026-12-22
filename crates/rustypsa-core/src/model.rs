@@ -220,11 +220,34 @@ impl ElectrodeConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BusSystem {
+    AC,
+    DC,
+}
+
+impl Default for BusSystem {
+    fn default() -> Self {
+        BusSystem::AC
+    }
+}
+
+impl BusSystem {
+    pub fn short(self) -> &'static str {
+        match self {
+            BusSystem::AC => "AC",
+            BusSystem::DC => "DC",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Bus {
     pub id: ElementId,
     pub name: String,
     pub nominal_kv: f64,
+    #[serde(default)]
+    pub system: BusSystem,
     pub bus_type: BusType,
     pub v_set_pu: f64,
     pub angle_deg: f64,
@@ -269,6 +292,7 @@ impl Bus {
             id,
             name: name.into(),
             nominal_kv,
+            system: BusSystem::AC,
             bus_type,
             v_set_pu: 1.0,
             angle_deg: 0.0,
@@ -401,8 +425,14 @@ pub struct Branch {
     pub length_km: f64,
     pub tap_ratio: f64,
     pub phase_shift_deg: f64,
+    #[serde(default = "default_vector_group")]
+    pub vector_group: String,
     pub in_service: bool,
     pub cable: CableSpec,
+}
+
+fn default_vector_group() -> String {
+    "Dyn11".to_string()
 }
 
 impl Branch {
@@ -432,6 +462,7 @@ impl Branch {
             length_km,
             tap_ratio: 1.0,
             phase_shift_deg: 0.0,
+            vector_group: String::new(),
             in_service: true,
             cable: CableSpec::default(),
         }
@@ -462,6 +493,7 @@ impl Branch {
             length_km: 0.0,
             tap_ratio,
             phase_shift_deg: 0.0,
+            vector_group: "Dyn11".to_string(),
             in_service: true,
             cable: CableSpec::default(),
         }
@@ -494,6 +526,7 @@ impl Branch {
             length_km,
             tap_ratio: 1.0,
             phase_shift_deg: 0.0,
+            vector_group: String::new(),
             in_service: true,
             cable,
         }

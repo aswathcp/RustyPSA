@@ -60,8 +60,8 @@ fn industrial_plant_full_suite() {
     assert!(ms.motors.iter().all(|m| m.bus_voltage_dip_pct > 0.0 && m.curve.len() > 10));
 
     let cs = run_cable_sizing(&p, Some(&lf), Some(&sc));
-    assert_eq!(cs.cables.len(), 1);
-    assert!(cs.cables[0].derated_ampacity_a > 0.0);
+    assert_eq!(cs.cables.len(), 2);
+    assert!(cs.cables.iter().all(|c| c.derated_ampacity_a > 0.0));
 
     let harm = run_harmonics(&p, Some(&lf)).expect("Harmonics");
     assert_eq!(harm.buses.len(), p.buses.len());

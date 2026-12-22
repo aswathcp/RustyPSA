@@ -11,14 +11,35 @@ pub fn draw_results(app: &mut RustyPsaApp, ui: &mut Ui) {
 
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
+        let has_motors = !app.project.motors.is_empty();
+        let has_cables = app.project.branches.iter().any(|b| b.kind == rustypsa_core::BranchKind::Cable);
+        let has_relays = !app.project.relays.is_empty();
+        let has_dc = app.project.buses.iter().any(|b| b.system == rustypsa_core::BusSystem::DC);
         for tab in ResultTab::ALL {
             let sel = app.active_tab == tab;
+            let applicable = match tab {
+                ResultTab::MotorStarting => has_motors,
+                ResultTab::CableSizing => has_cables,
+                ResultTab::Tcc => has_relays,
+                _ => true,
+            };
+            let title = if !applicable {
+                format!("{} (N/A)", tab.label())
+            } else if tab == ResultTab::DcPqRel && has_dc {
+                format!("{} [DC]", tab.label())
+            } else {
+                tab.label().to_string()
+            };
             let btn = if sel {
-                egui::Button::new(RichText::new(tab.label()).strong().color(p.accent_text))
+                egui::Button::new(RichText::new(title).strong().color(p.accent_text))
                     .fill(p.accent)
                     .stroke(egui::Stroke::new(1.0_f32, p.accent))
+            } else if !applicable {
+                egui::Button::new(RichText::new(title).color(p.text_muted))
+                    .fill(p.bg_panel)
+                    .stroke(egui::Stroke::new(1.0_f32, p.border))
             } else {
-                egui::Button::new(RichText::new(tab.label()).color(p.text))
+                egui::Button::new(RichText::new(title).color(p.text))
                     .fill(p.bg_elevated)
                     .stroke(egui::Stroke::new(1.0_f32, p.border))
             };
@@ -167,7 +188,7 @@ pub fn draw_results(app: &mut RustyPsaApp, ui: &mut Ui) {
         ResultTab::MotorStarting => {
             if let Some(ms) = &app.ms_result {
                 if ms.motors.is_empty() {
-                    ui.label("No induction motors in this project. Use the '+ Motor' tool to attach a motor to a bus.");
+                    ui.label(RichText::new("Not Applicable: Add at least one Induction Motor using the '+ Motor' tool to run Motor Starting analysis.").color(p.warn));
                 } else {
                     if let Some(first) = ms.motors.first() {
                         charts::draw_motor_starting_curve(ui, first, p);
@@ -200,7 +221,7 @@ pub fn draw_results(app: &mut RustyPsaApp, ui: &mut Ui) {
         ResultTab::CableSizing => {
             if let Some(cs) = &app.cs_result {
                 if cs.cables.is_empty() {
-                    ui.label("No Cable branches. Use the 'Cable' tool to connect buses with a cable.");
+                    ui.label(RichText::new("Not Applicable: Connect buses with a Cable branch using the 'Cable' tool to run IEC 60364 Cable Sizing.").color(p.warn));
                 } else {
                     egui::Grid::new("cs_tbl").striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
                         for h in ["Cable", "kV", "Runs × mm²", "I_load (A)", "Iz (A)", "Load (%)", "ΔV (%)", "S_min SC", "Rec. mm²", "Status"] {
@@ -252,7 +273,7 @@ pub fn draw_results(app: &mut RustyPsaApp, ui: &mut Ui) {
         ResultTab::Tcc => {
             if let Some(tcc) = &app.tcc_result {
                 if tcc.relays.is_empty() {
-                    ui.label("No protective relays in this project. Use the '+ Relay' tool to attach one to a bus.");
+                    ui.label(RichText::new("Not Applicable: Attach a Protective Relay (50/51) using the '+ Relay' tool to view TCC curves.").color(p.warn));
                 } else {
                     charts::draw_tcc_chart(ui, tcc, p);
                     ui.add_space(8.0);
@@ -399,7 +420,13 @@ pub fn draw_results(app: &mut RustyPsaApp, ui: &mut Ui) {
 
         ResultTab::DcPqRel => {
             if let Some(d) = &app.dc_pq_rel_result {
-                ui.label(RichText::new("DC System (IEC 61660) & DC Arc Flash").strong().color(p.accent));
+                let dc_count = app.project.buses.iter().filter(|b| b.system == rustypsa_core::BusSystem::DC).count();
+                let dc_note = if dc_count > 0 {
+                    format!("DC System (IEC 61660) — {dc_count} DC Bus(es) Detected")
+                } else {
+                    "DC System (IEC 61660) — No DC Bus in SLD (Reference 480V Bank)".to_string()
+                };
+                ui.label(RichText::new(dc_note).strong().color(if dc_count > 0 { p.accent } else { p.text_muted }));
                 ui.horizontal_wrapped(|ui| {
                     kpi_chip(ui, "DC Bus", &format!("{:.0} V", d.dc_bus_v), p.text);
                     kpi_chip(ui, "Ik DC", &format!("{:.2} kA", d.dc_ik_ka), p.danger);

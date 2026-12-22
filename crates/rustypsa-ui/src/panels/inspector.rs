@@ -1,7 +1,7 @@
 use egui::{RichText, Ui};
 use rustypsa_core::{
-    BranchKind, BusType, ConductorMaterial, ElectrodeConfig, InstallMethod, InsulationType,
-    RelayCurve,
+    BranchKind, BusSystem, BusType, ConductorMaterial, ElectrodeConfig, InstallMethod,
+    InsulationType, RelayCurve,
 };
 
 use crate::{app::RustyPsaApp, sld_canvas::Selection};
@@ -79,14 +79,20 @@ pub fn draw_inspector(app: &mut RustyPsaApp, ui: &mut Ui) {
 
         Selection::Bus(id) => {
             if let Some(bus) = app.project.find_bus_mut(id) {
-                ui.label(RichText::new("Bus Properties").strong().color(p.accent));
+                ui.label(RichText::new(format!("{} Bus Properties", bus.system.short())).strong().color(if bus.system == BusSystem::DC { p.accent_alt } else { p.accent }));
                 ui.horizontal(|ui| {
                     ui.label("Name:");
                     changed |= ui.text_edit_singleline(&mut bus.name).changed();
                 });
                 egui::Grid::new("bus_grid").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
+                    ui.label("System");
+                    ui.horizontal(|ui| {
+                        changed |= ui.selectable_value(&mut bus.system, BusSystem::AC, "AC").changed();
+                        changed |= ui.selectable_value(&mut bus.system, BusSystem::DC, "DC").changed();
+                    });
+                    ui.end_row();
                     ui.label("Nominal kV");
-                    changed |= ui.add(egui::DragValue::new(&mut bus.nominal_kv).range(0.1..=765.0).speed(0.5)).changed();
+                    changed |= ui.add(egui::DragValue::new(&mut bus.nominal_kv).range(0.05..=765.0).speed(0.5)).changed();
                     ui.end_row();
                     ui.label("Bus Type");
                     egui::ComboBox::from_id_salt("bus_type_cb").selected_text(format!("{:?}", bus.bus_type)).show_ui(ui, |ui| {
@@ -98,34 +104,41 @@ pub fn draw_inspector(app: &mut RustyPsaApp, ui: &mut Ui) {
                     ui.label("V Set (pu)");
                     changed |= ui.add(egui::DragValue::new(&mut bus.v_set_pu).range(0.85..=1.15).speed(0.005)).changed();
                     ui.end_row();
-                    ui.label("Shunt (Mvar)");
-                    changed |= ui.add(egui::DragValue::new(&mut bus.shunt_b_mvar).speed(0.5)).changed();
-                    ui.end_row();
+                    if bus.system == BusSystem::AC {
+                        ui.label("Shunt (Mvar)");
+                        changed |= ui.add(egui::DragValue::new(&mut bus.shunt_b_mvar).speed(0.5)).changed();
+                        ui.end_row();
+                    }
                     ui.label("Breaker (kA)");
                     changed |= ui.add(egui::DragValue::new(&mut bus.breaker_rating_ka).range(5.0..=100.0).speed(1.0)).changed();
                     ui.end_row();
                 });
                 ui.add_space(6.0);
                 ui.separator();
-                ui.label(RichText::new("Arc Flash (IEEE 1584-2018)").strong().color(p.accent_alt));
-                egui::Grid::new("af_bus_grid").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
-                    ui.label("Electrode");
-                    egui::ComboBox::from_id_salt("elec_cb").selected_text(format!("{:?}", bus.electrode_config)).show_ui(ui, |ui| {
-                        for cfg in [ElectrodeConfig::VCB, ElectrodeConfig::VCBB, ElectrodeConfig::HCB, ElectrodeConfig::VOA, ElectrodeConfig::HOA] {
-                            changed |= ui.selectable_value(&mut bus.electrode_config, cfg, cfg.label()).changed();
-                        }
+                if bus.system == BusSystem::AC {
+                    ui.label(RichText::new("Arc Flash (IEEE 1584-2018)").strong().color(p.accent_alt));
+                    egui::Grid::new("af_bus_grid").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
+                        ui.label("Electrode");
+                        egui::ComboBox::from_id_salt("elec_cb").selected_text(format!("{:?}", bus.electrode_config)).show_ui(ui, |ui| {
+                            for cfg in [ElectrodeConfig::VCB, ElectrodeConfig::VCBB, ElectrodeConfig::HCB, ElectrodeConfig::VOA, ElectrodeConfig::HOA] {
+                                changed |= ui.selectable_value(&mut bus.electrode_config, cfg, cfg.label()).changed();
+                            }
+                        });
+                        ui.end_row();
+                        ui.label("Gap (mm)");
+                        changed |= ui.add(egui::DragValue::new(&mut bus.gap_mm).range(10.0..=260.0)).changed();
+                        ui.end_row();
+                        ui.label("WD (mm)");
+                        changed |= ui.add(egui::DragValue::new(&mut bus.working_distance_mm).range(300.0..=2500.0)).changed();
+                        ui.end_row();
+                        ui.label("Arc Time (s)");
+                        changed |= ui.add(egui::DragValue::new(&mut bus.arcing_time_s).range(0.01..=2.0).speed(0.01)).changed();
+                        ui.end_row();
                     });
-                    ui.end_row();
-                    ui.label("Gap (mm)");
-                    changed |= ui.add(egui::DragValue::new(&mut bus.gap_mm).range(10.0..=260.0)).changed();
-                    ui.end_row();
-                    ui.label("WD (mm)");
-                    changed |= ui.add(egui::DragValue::new(&mut bus.working_distance_mm).range(300.0..=2500.0)).changed();
-                    ui.end_row();
-                    ui.label("Arc Time (s)");
-                    changed |= ui.add(egui::DragValue::new(&mut bus.arcing_time_s).range(0.01..=2.0).speed(0.01)).changed();
-                    ui.end_row();
-                });
+                } else {
+                    ui.label(RichText::new("DC Bus (IEC 61660 / DC Arc Flash)").strong().color(p.accent_alt));
+                    ui.label(RichText::new("AC-only shunt Mvar & IEEE 1584 electrode box fields are hidden for DC buses.").small().color(p.text_muted));
+                }
                 ui.add_space(8.0);
                 if ui.button(RichText::new("Delete Bus").color(p.danger)).clicked() {
                     delete_sel = true;
@@ -135,7 +148,7 @@ pub fn draw_inspector(app: &mut RustyPsaApp, ui: &mut Ui) {
 
         Selection::Branch(id) => {
             if let Some(br) = app.project.branches.iter_mut().find(|x| x.id == id) {
-                ui.label(RichText::new("Branch Properties").strong().color(p.accent));
+                ui.label(RichText::new(format!("{} Properties", br.kind.label())).strong().color(p.accent));
                 ui.horizontal(|ui| {
                     ui.label("Name:");
                     changed |= ui.text_edit_singleline(&mut br.name).changed();
@@ -145,17 +158,13 @@ pub fn draw_inspector(app: &mut RustyPsaApp, ui: &mut Ui) {
                     ui.label("From Bus");
                     let fnm = bus_choices.iter().find(|(i, _)| *i == br.from_bus).map(|(_, n)| n.as_str()).unwrap_or("?");
                     egui::ComboBox::from_id_salt("br_from_cb").selected_text(fnm).show_ui(ui, |ui| {
-                        for (bid, bnm) in &bus_choices {
-                            changed |= ui.selectable_value(&mut br.from_bus, *bid, bnm).changed();
-                        }
+                        for (bid, bnm) in &bus_choices { changed |= ui.selectable_value(&mut br.from_bus, *bid, bnm).changed(); }
                     });
                     ui.end_row();
                     ui.label("To Bus");
                     let tnm = bus_choices.iter().find(|(i, _)| *i == br.to_bus).map(|(_, n)| n.as_str()).unwrap_or("?");
                     egui::ComboBox::from_id_salt("br_to_cb").selected_text(tnm).show_ui(ui, |ui| {
-                        for (bid, bnm) in &bus_choices {
-                            changed |= ui.selectable_value(&mut br.to_bus, *bid, bnm).changed();
-                        }
+                        for (bid, bnm) in &bus_choices { changed |= ui.selectable_value(&mut br.to_bus, *bid, bnm).changed(); }
                     });
                     ui.end_row();
                     ui.label("Type");
@@ -171,18 +180,35 @@ pub fn draw_inspector(app: &mut RustyPsaApp, ui: &mut Ui) {
                     ui.label("X (pu)");
                     changed |= ui.add(egui::DragValue::new(&mut br.x_pu).range(0.0001..=50.0).speed(0.005)).changed();
                     ui.end_row();
-                    ui.label("B (pu)");
-                    changed |= ui.add(egui::DragValue::new(&mut br.b_pu).range(0.0..=5.0).speed(0.005)).changed();
+                    if br.kind != BranchKind::Transformer {
+                        ui.label("B (pu)");
+                        changed |= ui.add(egui::DragValue::new(&mut br.b_pu).range(0.0..=5.0).speed(0.005)).changed();
+                        ui.end_row();
+                    }
+                    ui.label("R0 (pu)");
+                    changed |= ui.add(egui::DragValue::new(&mut br.r0_pu).range(0.0..=100.0).speed(0.005)).changed();
+                    ui.end_row();
+                    ui.label("X0 (pu)");
+                    changed |= ui.add(egui::DragValue::new(&mut br.x0_pu).range(0.0..=100.0).speed(0.005)).changed();
                     ui.end_row();
                     ui.label("Rating (MVA)");
                     changed |= ui.add(egui::DragValue::new(&mut br.rating_mva).range(0.1..=2000.0)).changed();
                     ui.end_row();
-                    ui.label("Tap Ratio");
-                    changed |= ui.add(egui::DragValue::new(&mut br.tap_ratio).range(0.8..=1.2).speed(0.005)).changed();
-                    ui.end_row();
-                    ui.label("Length (km)");
-                    changed |= ui.add(egui::DragValue::new(&mut br.length_km).range(0.0..=500.0).speed(0.05)).changed();
-                    ui.end_row();
+                    if br.kind == BranchKind::Transformer {
+                        ui.label("Tap Ratio");
+                        changed |= ui.add(egui::DragValue::new(&mut br.tap_ratio).range(0.8..=1.2).speed(0.005)).changed();
+                        ui.end_row();
+                        ui.label("Phase Shift (°)");
+                        changed |= ui.add(egui::DragValue::new(&mut br.phase_shift_deg).range(-180.0..=180.0).speed(1.0)).changed();
+                        ui.end_row();
+                        ui.label("Vector Group");
+                        changed |= ui.text_edit_singleline(&mut br.vector_group).changed();
+                        ui.end_row();
+                    } else {
+                        ui.label("Length (km)");
+                        changed |= ui.add(egui::DragValue::new(&mut br.length_km).range(0.0..=500.0).speed(0.05)).changed();
+                        ui.end_row();
+                    }
                 });
 
                 if br.kind == BranchKind::Cable {
@@ -214,6 +240,15 @@ pub fn draw_inspector(app: &mut RustyPsaApp, ui: &mut Ui) {
                         ui.end_row();
                         ui.label("Runs");
                         changed |= ui.add(egui::DragValue::new(&mut br.cable.parallel_runs).range(1..=8)).changed();
+                        ui.end_row();
+                        ui.label("Ambient (°C)");
+                        changed |= ui.add(egui::DragValue::new(&mut br.cable.ambient_temp_c).range(0.0..=70.0)).changed();
+                        ui.end_row();
+                        ui.label("Grouping");
+                        changed |= ui.add(egui::DragValue::new(&mut br.cable.grouping_factor).range(0.3..=1.0).speed(0.02)).changed();
+                        ui.end_row();
+                        ui.label("Fault Time (s)");
+                        changed |= ui.add(egui::DragValue::new(&mut br.cable.fault_clearing_time_s).range(0.02..=2.0).speed(0.01)).changed();
                         ui.end_row();
                     });
                 }

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 use rustypsa_core::{
-    Branch, BranchKind, BusType, CableSpec, ElementId, Generator, Load, Motor, Project,
+    Branch, BranchKind, BusSystem, BusType, CableSpec, ElementId, Generator, Load, Motor, Project,
     ProtectiveDevice, RelayCurve,
 };
 use rustypsa_solver::{
@@ -26,11 +26,15 @@ pub enum Selection {
 pub enum ToolMode {
     Select,
     AddBus,
+    AddDcBus,
     ConnectLine,
     ConnectTransformer,
     ConnectCable,
-    AddGen,
     AddGrid,
+    AddGen,
+    AddPv,
+    AddBess,
+    AddCap,
     AddLoad,
     AddMotor,
     AddRelay,
@@ -41,12 +45,16 @@ impl ToolMode {
     pub fn label(self) -> &'static str {
         match self {
             ToolMode::Select => "Select",
-            ToolMode::AddBus => "+ Bus",
+            ToolMode::AddBus => "+ AC Bus",
+            ToolMode::AddDcBus => "+ DC Bus",
             ToolMode::ConnectLine => "Line",
             ToolMode::ConnectTransformer => "Xfmr",
             ToolMode::ConnectCable => "Cable",
-            ToolMode::AddGen => "+ Gen",
             ToolMode::AddGrid => "+ Grid",
+            ToolMode::AddGen => "+ Gen",
+            ToolMode::AddPv => "+ PV",
+            ToolMode::AddBess => "+ BESS",
+            ToolMode::AddCap => "+ Cap",
             ToolMode::AddLoad => "+ Load",
             ToolMode::AddMotor => "+ Motor",
             ToolMode::AddRelay => "+ Relay",
@@ -57,12 +65,16 @@ impl ToolMode {
     pub fn hint(self) -> &'static str {
         match self {
             ToolMode::Select => "Click element to inspect • Drag bus to move • Scroll to zoom",
-            ToolMode::AddBus => "Click anywhere on the canvas to place a new Bus (Esc to cancel)",
+            ToolMode::AddBus => "Click canvas to place a new AC Bus (Esc to cancel)",
+            ToolMode::AddDcBus => "Click canvas to place a new DC Bus (IEC 61660)",
             ToolMode::ConnectLine => "Click FROM bus, then click TO bus to connect an Overhead Line",
             ToolMode::ConnectTransformer => "Click FROM (HV) bus, then click TO (LV) bus to add a Transformer",
             ToolMode::ConnectCable => "Click FROM bus, then click TO bus to connect a Cable",
             ToolMode::AddGen => "Click a Bus to attach a Synchronous Generator",
             ToolMode::AddGrid => "Click a Bus to attach a Utility Grid source",
+            ToolMode::AddPv => "Click a Bus to attach a Solar PV Inverter source",
+            ToolMode::AddBess => "Click a Bus to attach a Battery Energy Storage System (BESS)",
+            ToolMode::AddCap => "Click a Bus to add a Shunt Capacitor Bank (+2 Mvar)",
             ToolMode::AddLoad => "Click a Bus to attach a Static Load",
             ToolMode::AddMotor => "Click a Bus to attach an Induction Motor",
             ToolMode::AddRelay => "Click a Bus to attach a Protective Relay (50/51)",
@@ -375,6 +387,42 @@ impl SldCanvas {
                             self.pending_from_bus = None;
                         }
                     }
+                    ToolMode::AddDcBus => {
+                        let (mut wx, mut wy) = to_world(pos, self.pan, self.zoom);
+                        if self.snap_to_grid { wx = (wx / 20.0).round() * 20.0; wy = (wy / 20.0).round() * 20.0; }
+                        let n = project.buses.len() + 1;
+                        let id = project.add_bus(format!("DC Bus {n}"), 0.48, BusType::PQ, wx, wy);
+                        if let Some(b) = project.find_bus_mut(id) { b.system = BusSystem::DC; }
+                        *selection = Selection::Bus(id);
+                        modified = true;
+                    }
+                    ToolMode::AddPv => {
+                        if let Some(bus_id) = hit_bus(pos, project, self.pan, self.zoom) {
+                            let id = project.alloc_id();
+                            let n = project.generators.len() + 1;
+                            project.generators.push(Generator::new(id, format!("PV-{n} (Solar)"), bus_id, 2.0, 2.5, 1.0));
+                            *selection = Selection::Generator(id);
+                            modified = true;
+                        }
+                    }
+                    ToolMode::AddBess => {
+                        if let Some(bus_id) = hit_bus(pos, project, self.pan, self.zoom) {
+                            let id = project.alloc_id();
+                            let n = project.generators.len() + 1;
+                            project.generators.push(Generator::new(id, format!("BESS-{n}"), bus_id, 1.0, 2.0, 1.0));
+                            *selection = Selection::Generator(id);
+                            modified = true;
+                        }
+                    }
+                    ToolMode::AddCap => {
+                        if let Some(bus_id) = hit_bus(pos, project, self.pan, self.zoom) {
+                            if let Some(b) = project.find_bus_mut(bus_id) {
+                                b.shunt_b_mvar += 2.0;
+                            }
+                            *selection = Selection::Bus(bus_id);
+                            modified = true;
+                        }
+                    }
                     ToolMode::AddGen => {
                         if let Some(bus_id) = hit_bus(pos, project, self.pan, self.zoom) {
                             let id = project.alloc_id();
@@ -644,9 +692,9 @@ impl SldCanvas {
             if is_sel || is_pending {
                 painter.rect_stroke(bar_rect.expand(4.0), 5.0_f32, Stroke::new(2.2_f32, palette.accent), egui::StrokeKind::Outside);
             }
-            painter.rect_filled(bar_rect, 3.0_f32, bus_col);
+            painter.rect_filled(bar_rect, 3.0_f32, if b.system == BusSystem::DC { palette.accent_alt } else { bus_col });
 
-            painter.text(bp + Vec2::new(bw * 0.5 + 8.0, 0.0), Align2::LEFT_CENTER, format!("{} ({} kV)", b.name, b.nominal_kv), FontId::proportional(11.0), palette.text);
+            painter.text(bp + Vec2::new(bw * 0.5 + 8.0, 0.0), Align2::LEFT_CENTER, format!("[{}] {} ({} kV)", b.system.short(), b.name, b.nominal_kv), FontId::proportional(11.0), palette.text);
 
             let badge = match self.overlay {
                 OverlayMode::LoadFlow => lf.and_then(|r| r.buses.iter().find(|x| x.bus_id == b.id)).map(|x| format!("{:.3} pu ∠{:+.1}°", x.v_pu, x.angle_deg)),
@@ -680,7 +728,7 @@ impl SldCanvas {
                 if let Some(drop_pos) = ui.input(|i| i.pointer.hover_pos()) {
                     if rect.contains(drop_pos) {
                         match tool {
-                            ToolMode::AddBus => {
+                            ToolMode::AddBus | ToolMode::AddDcBus => {
                                 let (mut wx, mut wy) = to_world(drop_pos, self.pan, self.zoom);
                                 if self.snap_to_grid {
                                     wx = (wx / 20.0).round() * 20.0;
@@ -688,14 +736,33 @@ impl SldCanvas {
                                 }
                                 let n = project.buses.len() + 1;
                                 let btype = if project.buses.is_empty() { BusType::Slack } else { BusType::PQ };
-                                let id = project.add_bus(format!("Bus {n}"), 11.0, btype, wx, wy);
+                                let kv = if tool == ToolMode::AddDcBus { 0.48 } else { 11.0 };
+                                let name = if tool == ToolMode::AddDcBus { format!("DC Bus {n}") } else { format!("Bus {n}") };
+                                let id = project.add_bus(name, kv, btype, wx, wy);
+                                if tool == ToolMode::AddDcBus {
+                                    if let Some(b) = project.find_bus_mut(id) { b.system = BusSystem::DC; }
+                                }
                                 *selection = Selection::Bus(id);
                                 modified = true;
                             }
-                            ToolMode::AddGen | ToolMode::AddGrid | ToolMode::AddLoad | ToolMode::AddMotor | ToolMode::AddRelay => {
+                            ToolMode::AddGen | ToolMode::AddGrid | ToolMode::AddPv | ToolMode::AddBess | ToolMode::AddCap | ToolMode::AddLoad | ToolMode::AddMotor | ToolMode::AddRelay => {
                                 if let Some(bus_id) = hit_bus(drop_pos, project, self.pan, self.zoom) {
                                     let id = project.alloc_id();
                                     match tool {
+                                        ToolMode::AddPv => {
+                                            let n = project.generators.len() + 1;
+                                            project.generators.push(Generator::new(id, format!("PV-{n} (Solar)"), bus_id, 2.0, 2.5, 1.0));
+                                            *selection = Selection::Generator(id);
+                                        }
+                                        ToolMode::AddBess => {
+                                            let n = project.generators.len() + 1;
+                                            project.generators.push(Generator::new(id, format!("BESS-{n}"), bus_id, 1.0, 2.0, 1.0));
+                                            *selection = Selection::Generator(id);
+                                        }
+                                        ToolMode::AddCap => {
+                                            if let Some(b) = project.find_bus_mut(bus_id) { b.shunt_b_mvar += 2.0; }
+                                            *selection = Selection::Bus(bus_id);
+                                        }
                                         ToolMode::AddGen => {
                                             let n = project.generators.len() + 1;
                                             project.generators.push(Generator::new(id, format!("G-{n}"), bus_id, 5.0, 12.0, 1.0));
