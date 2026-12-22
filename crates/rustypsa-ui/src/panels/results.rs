@@ -152,31 +152,55 @@ pub fn draw_results(app: &mut RustyPsaApp, ui: &mut Ui) {
         }
 
         ResultTab::ArcFlash => {
+            egui::Frame::NONE
+                .fill(egui::Color32::from_rgba_unmultiplied(220, 38, 38, 36))
+                .stroke(egui::Stroke::new(1.5_f32, p.danger))
+                .corner_radius(6.0)
+                .inner_margin(egui::Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new("NOT VALIDATED — DO NOT USE ON REAL EQUIPMENT OR FOR ARC FLASH LABELS. Full IEEE 1584-2018 port & Annex D validation pending (valid range: 0.208–15 kV AC only).")
+                            .strong()
+                            .color(p.danger),
+                    );
+                });
+            ui.add_space(6.0);
             if let Some(af) = &app.af_result {
                 charts::draw_arc_flash_chart(ui, af, p);
                 ui.add_space(8.0);
                 egui::Grid::new("af_tbl").striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
-                    for h in ["Bus", "kV", "Config", "Ibf (kA)", "Iarc (kA)", "t (s)", "WD (mm)", "Energy (cal/cm²)", "AFB (mm)", "PPE"] {
+                    for h in ["Bus", "kV", "Scope", "Config", "Ibf (kA)", "Iarc (kA)", "t (s)", "WD (mm)", "Energy (cal/cm²)", "AFB (mm)", "PPE"] {
                         ui.label(RichText::new(h).strong().color(p.text_muted));
                     }
                     ui.end_row();
                     for b in &af.buses {
+                        let is_dc = app.project.find_bus(b.bus_id).map(|x| x.system == rustypsa_core::BusSystem::DC).unwrap_or(false);
+                        let in_range = !is_dc && (0.208..=15.0).contains(&b.nominal_kv);
                         ui.label(&b.bus_name);
                         ui.monospace(format!("{:.2}", b.nominal_kv));
+                        if in_range {
+                            ui.label(RichText::new("IN RANGE").small().color(p.warn));
+                        } else {
+                            ui.label(RichText::new("OUT OF RANGE").small().strong().color(p.danger));
+                        }
                         ui.label(format!("{:?}", b.electrode_config));
                         ui.monospace(format!("{:.2}", b.i_bf_ka));
                         ui.monospace(format!("{:.2}", b.i_arc_ka));
                         ui.monospace(format!("{:.2}", b.arcing_time_s));
                         ui.monospace(format!("{:.0}", b.working_distance_mm));
-                        let col = match b.hazard_level {
-                            HazardLevel::Safe => p.ok,
-                            HazardLevel::Low => p.accent,
-                            HazardLevel::Moderate => p.warn,
-                            HazardLevel::High | HazardLevel::Extreme => p.danger,
+                        let col = if !in_range {
+                            p.text_muted
+                        } else {
+                            match b.hazard_level {
+                                HazardLevel::Safe => p.ok,
+                                HazardLevel::Low => p.accent,
+                                HazardLevel::Moderate => p.warn,
+                                HazardLevel::High | HazardLevel::Extreme => p.danger,
+                            }
                         };
-                        ui.monospace(RichText::new(format!("{:.2}", b.incident_energy_cal_cm2)).strong().color(col));
-                        ui.monospace(format!("{:.0}", b.arc_flash_boundary_mm));
-                        ui.label(RichText::new(&b.ppe_category).color(col));
+                        ui.monospace(RichText::new(if in_range { format!("{:.2}", b.incident_energy_cal_cm2) } else { "N/A".to_string() }).strong().color(col));
+                        ui.monospace(if in_range { format!("{:.0}", b.arc_flash_boundary_mm) } else { "N/A".to_string() });
+                        ui.label(RichText::new(if in_range { b.ppe_category.as_str() } else { "Outside IEEE 1584" }).color(col));
                         ui.end_row();
                     }
                 });
@@ -373,6 +397,11 @@ pub fn draw_results(app: &mut RustyPsaApp, ui: &mut Ui) {
         }
 
         ResultTab::Opf => {
+            if !app.show_experimental_studies {
+                ui.label(RichText::new("EXPERIMENTAL / SCREENING STUDY HIDDEN. Enable 'View -> Show Experimental / Screening Studies' to view.").color(p.warn));
+                return;
+            }
+            ui.label(RichText::new("EXPERIMENTAL / SCREENING ONLY — simplified dispatch model, not a constrained OPF.").small().strong().color(p.warn));
             if let Some(opf) = &app.opf_result {
                 ui.horizontal_wrapped(|ui| {
                     kpi_chip(ui, "Base Loss", &format!("{:.3} MW", opf.base_loss_mw), p.warn);
@@ -440,6 +469,11 @@ pub fn draw_results(app: &mut RustyPsaApp, ui: &mut Ui) {
         }
 
         ResultTab::DcPqRel => {
+            if !app.show_experimental_studies {
+                ui.label(RichText::new("EXPERIMENTAL / SCREENING STUDY HIDDEN. Enable 'View -> Show Experimental / Screening Studies' to view.").color(p.warn));
+                return;
+            }
+            ui.label(RichText::new("EXPERIMENTAL / SCREENING ONLY — simplified estimates, excluded from official reports.").small().strong().color(p.warn));
             if let Some(d) = &app.dc_pq_rel_result {
                 let dc_count = app.project.buses.iter().filter(|b| b.system == rustypsa_core::BusSystem::DC).count();
                 let dc_note = if dc_count > 0 {

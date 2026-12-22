@@ -51,11 +51,16 @@ pub fn run_advanced(project: &Project, lf: Option<&LoadFlowResult>) -> AdvancedR
     let base_loss_mw = lf.map(|r| r.total_loss_mw).unwrap_or(0.05);
     let f0 = project.settings.frequency_hz.max(50.0);
 
-    // 1. Unbalanced 3-Phase Summary (phase skew around balanced base solution)
-    let unbal_va_pu = (base_min_v + 0.008).min(1.06);
-    let unbal_vb_pu = base_min_v;
-    let unbal_vc_pu = (base_min_v - 0.011).max(0.82);
-    let unbal_vuf_pct = ((unbal_va_pu - unbal_vc_pu).abs() / base_min_v.max(0.1)) * 100.0 * 0.58;
+    // 1. Real 3-phase phase-frame (a-b-c) unbalanced load flow solver
+    let ub = crate::unbalanced::run_unbalanced_load_flow(project);
+    let worst_ub = ub
+        .buses
+        .iter()
+        .max_by(|a, b| a.vuf_pct.partial_cmp(&b.vuf_pct).unwrap_or(std::cmp::Ordering::Equal));
+    let (unbal_va_pu, unbal_vb_pu, unbal_vc_pu, unbal_vuf_pct) = match worst_ub {
+        Some(b) => (b.va_pu, b.vb_pu, b.vc_pu, b.vuf_pct),
+        None => (base_min_v, base_min_v, base_min_v, 0.0),
+    };
 
     // 2. WLS State Estimation (simulated SCADA voltage measurements + residual check)
     let n_bus = project.buses.len().max(1);

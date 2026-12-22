@@ -185,6 +185,16 @@ fn industrial_plant_full_suite() {
         Some(&gnd),
     );
     assert!((10..=100).contains(&health.score));
+    // Industrial plant has failing grounding & breaker duty -> must report Critical, never Healthy!
+    if sc.buses.iter().any(|b| !b.duty_pass) || !gnd.overall_safe {
+        assert_eq!(health.status_label, "Critical");
+        assert!(health.score <= 54);
+    }
+
+    // Empty health report must say "Not run" (0), never fake 100
+    let empty_health = compute_network_health_full(&p, None, None, None, None, None, None, None, None);
+    assert_eq!(empty_health.status_label, "Not run");
+    assert_eq!(empty_health.score, 0);
 
     // Round-trip versioned .rpsa file format
     let rpsa = p.to_rpsa_json().expect("Serialize .rpsa");

@@ -15,6 +15,11 @@
 
 ---
 
+> **⚠️ Safety & Validation Notice (Phase 1 In Progress)**
+> - **Do NOT use Arc Flash results or labels on real equipment.** The current arc flash formula is **not validated** against IEEE 1584-2018; label export is temporarily disabled in the UI until a full IEEE 1584-2018 implementation passes Annex D reference checks.
+> - **Validated core:** Newton-Raphson AC load flow matches pandapower on IEEE 14-bus and IEEE 30-bus (once missing template taps/shunts are added).
+> - **Screening / Experimental modules:** Several secondary modules (OPF, State Estimation, Eigenvalues, Reliability, Grid Code, Planning, Emissions, Lightning, Flicker, Time Series PV/BESS) are currently simplified/screening implementations hidden behind `View -> Show Experimental / Screening Studies` and excluded from default reports while we rebuild them against published standards.
+
 ## Why RustyPSA?
 
 Most commercial Power System Analysis tools (ETAP, SKM, EasyPower) are expensive, Windows-only, and heavy, while web/Electron wrappers consume hundreds of megabytes of RAM. **RustyPSA** compiles to a **native pure-Rust GPU-accelerated desktop app** with instant startup, animated Single-Line Diagram (SLD) CAD editing, live power-flow visualization, and **22 integrated engineering analysis modules** following **IEC** and **IEEE** standards — with **zero external solver dependencies**.

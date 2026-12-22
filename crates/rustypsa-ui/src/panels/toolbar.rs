@@ -85,7 +85,12 @@ pub fn draw_toolbar(app: &mut RustyPsaApp, ui: &mut Ui) {
         ui.menu_button("Reports", |ui| {
             if ui.button("Export Excel Report (.xlsx)...").clicked() { app.export_excel_dialog(ui.ctx()); ui.close_menu(); }
             if ui.button("Export Modern PDF Report (.pdf)...").clicked() { app.export_pdf_dialog(ui.ctx()); ui.close_menu(); }
-            if ui.button("Export Arc Flash Labels (.pdf)...").clicked() { app.export_af_labels_dialog(ui.ctx()); ui.close_menu(); }
+            if ui.add_enabled(false, egui::Button::new("Export Arc Flash Labels (.pdf)... [DISABLED]"))
+                .on_disabled_hover_text("Disabled until full IEEE 1584-2018 validation is complete. Do NOT use unvalidated arc flash labels on real equipment.")
+                .clicked()
+            {
+                ui.close_menu();
+            }
             if ui.button("Export Bus Table (.csv)...").clicked() { app.export_csv_dialog(ui.ctx()); ui.close_menu(); }
         });
 
@@ -102,6 +107,8 @@ pub fn draw_toolbar(app: &mut RustyPsaApp, ui: &mut Ui) {
             ui.checkbox(&mut app.canvas.snap_to_grid, "Snap to Grid");
             ui.checkbox(&mut app.canvas.show_grid, "Show Dot Grid");
             ui.checkbox(&mut app.canvas.animate_flow, "Animate Power Flow");
+            ui.separator();
+            ui.checkbox(&mut app.show_experimental_studies, "Show Experimental / Screening Studies");
         });
 
         ui.menu_button("Help", |ui| {

@@ -242,38 +242,81 @@ pub fn compute_network_health_full(
     }
 
     let cont_score = cont.map(|c| {
-        if c.items.is_empty() { return 100; }
+        if c.items.is_empty() { return 0; }
         let secure = c.items.iter().filter(|i| i.severity == "SECURE").count() as f64;
         ((secure / c.items.len() as f64) * 100.0).clamp(15.0, 100.0) as u32
-    }).unwrap_or(100);
+    }).unwrap_or(0);
 
     let harm_score = harm.map(|h| {
-        if h.buses.is_empty() { return 100; }
+        if h.buses.is_empty() { return 0; }
         let pass = h.buses.iter().filter(|b| b.compliant).count() as f64;
         ((pass / h.buses.len() as f64) * 100.0).clamp(20.0, 100.0) as u32
-    }).unwrap_or(100);
+    }).unwrap_or(0);
 
     let pv_score = pv.map(|p| {
         if p.max_loading_factor >= 1.5 { 96 } else if p.max_loading_factor >= 1.25 { 84 } else { 62 }
-    }).unwrap_or(90);
+    }).unwrap_or(0);
 
-    let stab_score = stab.map(|s| if s.stable { 94 } else { 35 }).unwrap_or(90);
-    let gnd_score = gnd.map(|g| if g.overall_safe { 96 } else { 48 }).unwrap_or(90);
+    let stab_score = stab.map(|s| if s.stable { 94 } else { 35 }).unwrap_or(0);
+    let gnd_score = gnd.map(|g| if g.overall_safe { 96 } else { 48 }).unwrap_or(0);
 
-    let lf_s = lf_score.clamp(10, 100) as u32;
-    let sc_s = sc_score.clamp(10, 100) as u32;
-    let af_s = af_score.clamp(10, 100) as u32;
-    let overall = ((lf_s as f64 * 0.30 + sc_s as f64 * 0.22 + af_s as f64 * 0.16 + cont_score as f64 * 0.12 + harm_score as f64 * 0.10 + gnd_score as f64 * 0.10) as u32).clamp(10, 100);
+    let lf_not_converged = lf.map(|r| !r.converged).unwrap_or(false);
+    let breaker_failed = sc.map(|s| s.buses.iter().any(|b| !b.duty_pass)).unwrap_or(false);
+    let grounding_failed = gnd.map(|g| !g.overall_safe).unwrap_or(false);
+    let safety_critical = lf_not_converged || breaker_failed || grounding_failed;
+
+    let lf_s = if lf.is_none() { 0 } else { lf_score.clamp(10, 100) as u32 };
+    let sc_s = if sc.is_none() {
+        0
+    } else if breaker_failed {
+        sc_score.clamp(10, 50) as u32
+    } else {
+        sc_score.clamp(10, 100) as u32
+    };
+    let af_s = if af.is_none() { 0 } else { af_score.clamp(10, 100) as u32 };
+
+    let mut weighted_sum = 0.0_f64;
+    let mut weight_total = 0.0_f64;
+    for (present, val, w) in [
+        (lf.is_some(), lf_s, 0.30),
+        (sc.is_some(), sc_s, 0.25),
+        (af.is_some(), af_s, 0.10),
+        (cont.is_some(), cont_score, 0.15),
+        (harm.is_some(), harm_score, 0.10),
+        (gnd.is_some(), gnd_score, 0.10),
+    ] {
+        if present {
+            weighted_sum += val as f64 * w;
+            weight_total += w;
+        }
+    }
+    let mut overall = if weight_total > 0.0 {
+        (weighted_sum / weight_total).round() as u32
+    } else {
+        0
+    };
+    // Any safety failure (breaker over duty, grounding unsafe, or LF non-convergence) forces Critical
+    if safety_critical {
+        overall = overall.min(54);
+    }
+
+    let status_lbl = if weight_total == 0.0 {
+        "Not run".to_string()
+    } else if safety_critical {
+        "Critical".to_string()
+    } else {
+        score_label(overall)
+    };
 
     NetworkHealth {
         score: overall,
-        status_label: score_label(overall),
+        status_label: status_lbl,
         lf_score: lf_s,
-        lf_status_label: score_label(lf_s),
+        lf_status_label: if lf.is_none() { "Not run".to_string() } else { score_label(lf_s) },
         sc_score: sc_s,
-        sc_status_label: score_label(sc_s),
+        sc_status_label: if sc.is_none() { "Not run".to_string() } else if breaker_failed { "Critical".to_string() } else { score_label(sc_s) },
         af_score: af_s,
-        af_status_label: score_label(af_s),
+        af_status_label: if af.is_none() { "Not run".to_string() } else { "Not validated".to_string() },
         cont_score,
         harm_score,
         pv_score,

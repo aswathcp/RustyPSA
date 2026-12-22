@@ -360,7 +360,7 @@ pub fn export_pdf(path: &Path, b: &ReportBundle<'_>) -> Result<(), String> {
     }
 
     if let Some(af) = b.af {
-        push_hdr(&mut detail_lines, "3. ARC FLASH HAZARD (IEEE 1584-2018)");
+        push_hdr(&mut detail_lines, "3. ARC FLASH [NOT VALIDATED - DO NOT USE ON REAL EQUIPMENT]");
         detail_lines.push((format!("{:<22} {:>7} {:>8} {:>8} {:>10} {:>9}  {}", "Bus", "kV", "Ibf kA", "Iarc kA", "E cal/cm2", "AFB mm", "PPE"), true));
         for a in &af.buses {
             detail_lines.push((format!("{:<22} {:>7.2} {:>8.2} {:>8.2} {:>10.2} {:>9.0}  {}", trunc(&a.bus_name, 22), a.nominal_kv, a.i_bf_ka, a.i_arc_ka, a.incident_energy_cal_cm2, a.arc_flash_boundary_mm, a.ppe_category), false));
