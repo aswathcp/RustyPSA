@@ -134,7 +134,7 @@ pub enum UpdateStatus {
     UpToDate(String),
     Available { latest: String, url: String, asset_url: Option<String> },
     Downloading { latest: String },
-    ReadyToInstall { latest: String, installer_path: std::path::PathBuf },
+    ReadyToInstall { latest: String, installer_path: std::path::PathBuf, sha256: String },
     Error(String),
 }
 
@@ -189,6 +189,7 @@ pub struct RustyPsaApp {
     pub icon_texture: Option<egui::TextureHandle>,
     pub update_dialog_open: bool,
     pub update_state: std::sync::Arc<std::sync::Mutex<UpdateStatus>>,
+    pub confirm_close_open: bool,
 }
 
 impl RustyPsaApp {
@@ -252,6 +253,7 @@ impl RustyPsaApp {
             icon_texture,
             update_dialog_open: false,
             update_state: std::sync::Arc::new(std::sync::Mutex::new(UpdateStatus::Idle)),
+            confirm_close_open: false,
         };
         app.log(format!(
             "{} v{} initialized ({} analysis modules ready).",
@@ -726,11 +728,34 @@ impl RustyPsaApp {
                 cmd.creation_flags(0x0800_0000);
             }
             let ok = cmd.status().map(|s| s.success()).unwrap_or(false) && dest.exists();
+            let sha256 = if ok {
+                let mut hc = std::process::Command::new("powershell");
+                hc.args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-Command",
+                    &format!("(Get-FileHash -Algorithm SHA256 -Path '{}').Hash", dest.display()),
+                ]);
+                #[cfg(target_os = "windows")]
+                {
+                    use std::os::windows::process::CommandExt;
+                    hc.creation_flags(0x0800_0000);
+                }
+                hc.output()
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
             if let Ok(mut st) = state.lock() {
-                if ok {
-                    *st = UpdateStatus::ReadyToInstall { latest, installer_path: dest };
+                if ok && !sha256.is_empty() {
+                    *st = UpdateStatus::ReadyToInstall { latest, installer_path: dest, sha256 };
                 } else {
-                    *st = UpdateStatus::Error("Failed to download installer from GitHub Releases.".to_string());
+                    *st = UpdateStatus::Error("Failed to download or verify installer SHA-256 hash.".to_string());
                 }
             }
             ctx_clone.request_repaint();
@@ -1180,8 +1205,10 @@ impl eframe::App for RustyPsaApp {
                             ui.add(egui::ProgressBar::new(0.6).animate(true));
                             ctx.request_repaint();
                         }
-                        UpdateStatus::ReadyToInstall { latest, installer_path } => {
+                        UpdateStatus::ReadyToInstall { latest, installer_path, sha256 } => {
                             ui.label(egui::RichText::new(format!("Installer {latest} ready!")).strong().color(p.ok));
+                            ui.label(egui::RichText::new(format!("SHA-256: {}...", &sha256[..sha256.len().min(16)])).small().color(p.text_muted));
+                            ui.label(egui::RichText::new("Warning: unsigned community binary — verify hash against GitHub Releases if needed.").small().color(p.warn));
                             ui.add_space(6.0);
                             ui.horizontal(|ui| {
                                 let btn = egui::Button::new(egui::RichText::new("Install & Restart").strong().color(p.accent_text)).fill(p.ok);
@@ -1216,6 +1243,40 @@ impl eframe::App for RustyPsaApp {
                 let _ = std::process::Command::new(&ip).spawn();
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
+        }
+
+        // Unsaved-changes guard on window close
+        if ctx.input(|i| i.viewport().close_requested()) && self.dirty {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.confirm_close_open = true;
+        }
+        if self.confirm_close_open {
+            egui::Window::new("Unsaved Changes")
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .show(ctx, |ui| {
+                    ui.label("You have unsaved changes. What would you like to do?");
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        let save_btn = egui::Button::new(egui::RichText::new("Save & Close").strong().color(p.accent_text)).fill(p.accent);
+                        if ui.add(save_btn).clicked() {
+                            self.save_project(ctx, false);
+                            if !self.dirty {
+                                self.confirm_close_open = false;
+                                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                            }
+                        }
+                        if ui.button(egui::RichText::new("Discard & Close").color(p.danger)).clicked() {
+                            self.dirty = false;
+                            self.confirm_close_open = false;
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                        if ui.button("Cancel").clicked() {
+                            self.confirm_close_open = false;
+                        }
+                    });
+                });
         }
 
         self.splash.draw(ctx, p);
