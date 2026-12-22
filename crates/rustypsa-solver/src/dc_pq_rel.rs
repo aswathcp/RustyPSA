@@ -53,9 +53,23 @@ pub fn run_dc_pq_rel(project: &Project, lf: Option<&LoadFlowResult>) -> DcPqRelR
     let flicker_plt = (flicker_pst * 0.85).clamp(0.15, 1.0);
     let unbalance_vuf_pct = (0.45 + (1.0 - current_pf) * 1.8).clamp(0.2, 2.5);
 
-    // DC System (480V / 750V Battery/UPS bank) — IEC 61660
-    let dc_bus_v = 480.0_f64;
-    let r_dc_ohm = 0.018_f64;
+    // DC System (IEC 61660) & DC Arc Flash — reads actual DC bus voltage & branch R if present
+    let (dc_bus_v, r_dc_ohm) = project
+        .buses
+        .iter()
+        .find(|b| b.system == rustypsa_core::BusSystem::DC)
+        .map(|b| {
+            let v = (b.nominal_kv * 1000.0).max(24.0);
+            let z_base = (b.nominal_kv * b.nominal_kv) / project.settings.base_mva.max(1e-6);
+            let r_ohm = project
+                .branches
+                .iter()
+                .find(|br| br.in_service && (br.from_bus == b.id || br.to_bus == b.id))
+                .map(|br| (br.r_pu * z_base).max(0.008))
+                .unwrap_or(0.018);
+            (v, r_ohm)
+        })
+        .unwrap_or((480.0, 0.018));
     let dc_ik_ka = (dc_bus_v / r_dc_ohm) / 1000.0;
     let dc_ip_ka = dc_ik_ka * 1.18;
     // Maximum power method for DC Arc Flash (t = 0.1s, D = 455mm)

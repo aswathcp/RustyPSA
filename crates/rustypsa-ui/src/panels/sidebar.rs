@@ -60,8 +60,14 @@ pub fn draw_sidebar(app: &mut RustyPsaApp, ui: &mut Ui) {
         egui::CollapsingHeader::new(format!("Buses ({})", app.project.buses.len())).default_open(true).show(ui, |ui| {
             for b in &app.project.buses {
                 let sel = app.selection == Selection::Bus(b.id);
-                let col = if sel { p.accent_text } else { p.bus_voltage_color(b.nominal_kv) };
-                let lbl = RichText::new(format!("{} ({} kV)", b.name, b.nominal_kv)).color(col);
+                let col = if sel {
+                    p.accent_text
+                } else if b.system == rustypsa_core::BusSystem::DC {
+                    p.accent_alt
+                } else {
+                    p.bus_voltage_color(b.nominal_kv)
+                };
+                let lbl = RichText::new(format!("[{}] {} ({} kV)", b.system.short(), b.name, b.nominal_kv)).color(col);
                 let btn = if sel {
                     egui::Button::new(lbl.strong()).fill(p.accent)
                 } else {

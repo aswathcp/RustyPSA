@@ -3,8 +3,10 @@ use rustypsa_core::{
     LoadFlowMethod, Standard,
 };
 use rustypsa_solver::{
-    run_arc_flash, run_cable_sizing, run_grounding, run_harmonics, run_load_flow,
-    run_motor_starting, run_short_circuit, run_tcc, run_transient_stability,
+    compute_network_health_full, run_advanced, run_arc_flash, run_cable_sizing, run_contingency,
+    run_dc_pq_rel, run_design_ext, run_eigenvalue, run_grid_code, run_grounding, run_harmonics,
+    run_load_flow, run_motor_starting, run_opf, run_planning, run_pv_curve, run_short_circuit,
+    run_solver_crosscheck, run_tcc, run_time_series, run_transient_stability, run_v1_extras,
 };
 
 #[test]
@@ -76,6 +78,60 @@ fn industrial_plant_full_suite() {
 
     let gnd = run_grounding(&p, Some(&sc));
     assert!(gnd.grid_resistance_ohm > 0.0 && gnd.tolerable_touch_v > 0.0);
+
+    let cont = run_contingency(&p);
+    assert!(!cont.items.is_empty());
+
+    let ts = run_time_series(&p);
+    assert_eq!(ts.points.len(), 24);
+
+    let pv = run_pv_curve(&p);
+    assert!(!pv.points.is_empty());
+
+    let opf = run_opf(&p);
+    assert!(opf.total_cost_per_hr >= 0.0);
+
+    let eig = run_eigenvalue(&p);
+    assert!(!eig.modes.is_empty());
+
+    let gc = run_grid_code(&p, Some(&sc));
+    assert!(gc.short_circuit_ratio_scr > 0.0);
+
+    let plan = run_planning(&p, Some(&lf), Some(&sc));
+    assert!(plan.export_availability_pct > 80.0);
+
+    let design = run_design_ext(&p, Some(&lf), Some(&sc));
+    assert_eq!(design.ct_sizing.len(), p.buses.len());
+    assert_eq!(design.harmonic_filters.len(), 3);
+
+    // DC bus voltage must match the actual UPS DC Bus (480 V) in the Industrial Plant preset
+    let dc_pq = run_dc_pq_rel(&p, Some(&lf));
+    assert!((dc_pq.dc_bus_v - 480.0).abs() < 1.0);
+    assert!(dc_pq.dc_ik_ka > 0.0 && dc_pq.asai_pct > 90.0);
+
+    let adv = run_advanced(&p, Some(&lf));
+    assert_eq!(adv.forecast.len(), 5);
+    assert_eq!(adv.mc_trials, 24);
+
+    let v1 = run_v1_extras(&p, Some(&lf));
+    assert_eq!(v1.diff_87.len(), 3);
+    assert!(v1.co2_tonnes_yr >= 0.0);
+
+    let cc = run_solver_crosscheck(&p);
+    assert_eq!(cc.buses_compared, p.buses.len());
+
+    let health = compute_network_health_full(
+        &p,
+        Some(&lf),
+        Some(&sc),
+        Some(&af),
+        Some(&cont),
+        Some(&harm),
+        Some(&pv),
+        Some(&stab),
+        Some(&gnd),
+    );
+    assert!((10..=100).contains(&health.score));
 
     // Round-trip versioned .rpsa file format
     let rpsa = p.to_rpsa_json().expect("Serialize .rpsa");

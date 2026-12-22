@@ -220,16 +220,11 @@ impl ElectrodeConfig {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BusSystem {
+    #[default]
     AC,
     DC,
-}
-
-impl Default for BusSystem {
-    fn default() -> Self {
-        BusSystem::AC
-    }
 }
 
 impl BusSystem {

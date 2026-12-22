@@ -591,21 +591,45 @@ impl SldCanvas {
             painter.text(pill_pos, Align2::CENTER_CENTER, label, FontId::monospace(9.5), palette.text);
         }
 
-        // Draw Generators
+        // Draw Generators, Utility Grids, Solar PV, and BESS with distinct IEEE symbols
         for g in &project.generators {
             let (Some(bus), Some(&gp)) = (project.find_bus(g.bus_id), gen_pos.get(&g.id)) else { continue };
             let bp = to_screen(bus.x, bus.y, self.pan, self.zoom);
             let is_sel = *selection == Selection::Generator(g.id);
-            painter.line_segment([Pos2::new(gp.x, bp.y), gp], Stroke::new(2.0_f32, palette.ok));
+            let is_pv = g.name.to_uppercase().starts_with("PV");
+            let is_bess = g.name.to_uppercase().starts_with("BESS");
+            let col = if g.is_utility_grid {
+                palette.accent_alt
+            } else if is_pv {
+                palette.warn
+            } else if is_bess {
+                palette.accent
+            } else {
+                palette.ok
+            };
+            painter.line_segment([Pos2::new(gp.x, bp.y), gp], Stroke::new(2.0_f32, col));
             let r = 13.5_f32 * self.zoom;
-            let col = if g.is_utility_grid { palette.accent_alt } else { palette.ok };
             if is_sel {
                 painter.circle_stroke(gp, r + 4.0, Stroke::new(2.0_f32, palette.accent));
             }
-            painter.circle_filled(gp, r, palette.bg_panel);
-            painter.circle_stroke(gp, r, Stroke::new(2.2_f32, col));
-            let sym = if g.is_utility_grid { "G" } else { "~" };
-            painter.text(gp, Align2::CENTER_CENTER, sym, FontId::proportional(13.0 * self.zoom.clamp(0.8, 1.3)), col);
+            if is_bess {
+                let br = Rect::from_center_size(gp, Vec2::new(r * 2.0, r * 1.5));
+                painter.rect_filled(br, 3.0_f32, palette.bg_panel);
+                painter.rect_stroke(br, 3.0_f32, Stroke::new(2.2_f32, col), egui::StrokeKind::Inside);
+                painter.text(gp, Align2::CENTER_CENTER, "B", FontId::proportional(11.5 * self.zoom.clamp(0.8, 1.3)), col);
+            } else if g.is_utility_grid {
+                let gr = Rect::from_center_size(gp, Vec2::splat(r * 1.8));
+                painter.rect_filled(gr, 2.0_f32, palette.bg_panel);
+                painter.rect_stroke(gr, 2.0_f32, Stroke::new(2.0_f32, col), egui::StrokeKind::Inside);
+                painter.line_segment([gr.left_top(), gr.right_bottom()], Stroke::new(1.3_f32, col));
+                painter.line_segment([gr.right_top(), gr.left_bottom()], Stroke::new(1.3_f32, col));
+            } else {
+                painter.circle_filled(gp, r, palette.bg_panel);
+                painter.circle_stroke(gp, r, Stroke::new(2.2_f32, col));
+                let sym = if is_pv { "PV" } else { "~" };
+                let fsz = if is_pv { 9.5 } else { 13.0 };
+                painter.text(gp, Align2::CENTER_CENTER, sym, FontId::proportional(fsz * self.zoom.clamp(0.8, 1.3)), col);
+            }
             painter.text(gp + Vec2::new(0.0, -r - 8.0), Align2::CENTER_BOTTOM, &g.name, FontId::proportional(9.5), palette.text_muted);
         }
 
