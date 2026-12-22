@@ -17,6 +17,8 @@ pub struct BusArcFlashResult {
     pub arc_flash_boundary_mm: f64,
     pub ppe_category: String,
     pub hazard_level: HazardLevel,
+    /// True only when bus is AC and within IEEE 1584-2018 voltage scope (0.208–15 kV).
+    pub in_ieee1584_scope: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,12 +35,14 @@ pub struct ArcFlashResult {
     pub buses: Vec<BusArcFlashResult>,
 }
 
-/// Simplified, standards-aligned IEEE 1584-2018 Arc Flash calculation.
-/// Uses bolted 3-phase fault current from the short-circuit study.
+/// NOT VALIDATED: Preliminary screening estimate only. Do NOT use on real equipment
+/// or for arc flash labels until the full IEEE 1584-2018 polynomial tables are ported
+/// and validated against Annex D reference cases.
 pub fn run_arc_flash(project: &Project, sc: &ShortCircuitResult) -> ArcFlashResult {
     let mut buses = Vec::with_capacity(project.buses.len());
 
     for (bus, sc_bus) in project.buses.iter().zip(sc.buses.iter()) {
+        let in_scope = bus.system == rustypsa_core::BusSystem::AC && (0.208..=15.0).contains(&bus.nominal_kv);
         let i_bf = sc_bus.ik_3ph_ka.max(0.05);
         let g = bus.gap_mm.clamp(10.0, 260.0);
         let d = bus.working_distance_mm.clamp(300.0, 2500.0);
@@ -107,8 +111,9 @@ pub fn run_arc_flash(project: &Project, sc: &ShortCircuitResult) -> ArcFlashResu
             working_distance_mm: d,
             incident_energy_cal_cm2: e_cal_cm2,
             arc_flash_boundary_mm: afb_mm.max(100.0),
-            ppe_category,
+            ppe_category: if in_scope { ppe_category } else { "OUT OF SCOPE (>15 kV or DC)".to_string() },
             hazard_level,
+            in_ieee1584_scope: in_scope,
         });
     }
 

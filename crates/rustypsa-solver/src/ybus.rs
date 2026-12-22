@@ -173,11 +173,15 @@ pub fn build_sequence_ybus(
             }
         } else {
             let s_scale = base_mva / g.s_rated_mva.max(0.1);
+            // IEC 60909 Eq. (18) generator impedance correction factor K_G
+            let c_max = if project.buses[i].nominal_kv > 1.0 { 1.10 } else { 1.05 };
+            let sin_phi_rg = (1.0 - (0.85_f64).powi(2)).sqrt(); // typical rated PF = 0.85
+            let k_g = c_max / (1.0 + g.x_d_pp_pu.max(0.01) * sin_phi_rg);
             let x_seq = match seq {
                 Sequence::Positive => g.x_d_pp_pu,
                 Sequence::Negative => g.x2_pu,
                 Sequence::Zero => g.x0_pu,
-            } * s_scale;
+            } * s_scale * k_g;
             let r_seq = x_seq * g.rx_ratio;
             Complex64::new(r_seq, x_seq.max(1e-5))
         };

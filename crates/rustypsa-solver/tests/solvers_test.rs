@@ -271,4 +271,11 @@ fn phase2_regression_tests() {
     let sc_dd = run_short_circuit(&p_vg1).expect("SC Dd0");
     let slg_dd = sc_dd.buses.iter().find(|b| b.bus_name.contains("MV Main")).unwrap().ik_slg_ka;
     assert!((slg_ynyn - slg_dd).abs() > 0.05, "Vector group YNyn0 ({slg_ynyn}) vs Dd0 ({slg_dd}) must change SLG fault current");
+
+    // 6. IEEE 1584-2018 scope check must reject >15 kV and DC buses at the solver layer
+    let af_check = run_arc_flash(&p_vg1, &sc_dd);
+    assert!(!af_check.buses.iter().find(|b| b.bus_name.contains("132 kV")).unwrap().in_ieee1584_scope);
+    assert!(!af_check.buses.iter().find(|b| b.bus_name.contains("DC Bus")).unwrap().in_ieee1584_scope);
+    assert!(af_check.buses.iter().find(|b| b.bus_name.contains("MV Main")).unwrap().in_ieee1584_scope);
+    assert!(af_check.buses.iter().find(|b| b.bus_name.contains("LV MCC-1")).unwrap().in_ieee1584_scope);
 }
