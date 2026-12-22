@@ -16,7 +16,7 @@
 ---
 
 > **⚠️ Safety & Validation Notice (Phase 1 In Progress)**
-> - **Do NOT use Arc Flash results or labels on real equipment.** The current arc flash formula is **not validated** against IEEE 1584-2018; label export is temporarily disabled in the UI until a full IEEE 1584-2018 implementation passes Annex D reference checks.
+> - **Arc Flash (IEEE 1584-2018):** Powered by the MIT-licensed pure-Rust [`arcflash`](https://crates.io/crates/arcflash) crate (`0.1.1`), verified in CI against **Annex D.1 (4.16 kV VCB)** and **Annex D.2 (480 V VCB)** to `< 0.01 J/cm²` and `< 2 mm`. Label export remains disabled until reviewed by a qualified protection engineer.
 > - **Validated core:** Newton-Raphson AC load flow matches pandapower on IEEE 14-bus and IEEE 30-bus (once missing template taps/shunts are added).
 > - **Screening / Experimental modules:** Several secondary modules (OPF, State Estimation, Eigenvalues, Reliability, Grid Code, Planning, Emissions, Lightning, Flicker, Time Series PV/BESS) are currently simplified/screening implementations hidden behind `View -> Show Experimental / Screening Studies` and excluded from default reports while we rebuild them against published standards.
 

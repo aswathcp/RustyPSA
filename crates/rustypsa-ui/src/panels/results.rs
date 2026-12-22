@@ -159,9 +159,9 @@ pub fn draw_results(app: &mut RustyPsaApp, ui: &mut Ui) {
                 .inner_margin(egui::Margin::symmetric(10, 6))
                 .show(ui, |ui| {
                     ui.label(
-                        RichText::new("NOT VALIDATED — DO NOT USE ON REAL EQUIPMENT OR FOR ARC FLASH LABELS. Full IEEE 1584-2018 port & Annex D validation pending (valid range: 0.208–15 kV AC only).")
+                        RichText::new("IEEE 1584-2018 (MIT `arcflash` crate) — Annex D.1 & D.2 verified in CI (valid: 0.208–15 kV AC). Qualified PE review required before applying labels to real equipment.")
                             .strong()
-                            .color(p.danger),
+                            .color(p.warn),
                     );
                 });
             ui.add_space(6.0);

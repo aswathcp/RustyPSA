@@ -7,6 +7,8 @@ description = "Standards-compliant numerical solvers for Load Flow, Short Circui
 
 [dependencies]
 rustypsa-core = { path = "../rustypsa-core" }
+arcflash = "0.1.1"
+uom = "0.36"
 num-complex.workspace = true
 serde.workspace = true
 thiserror.workspace = true

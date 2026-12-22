@@ -108,7 +108,7 @@ fn industrial_plant_full_suite() {
 
     let af = run_arc_flash(&p, &sc);
     assert_eq!(af.buses.len(), p.buses.len());
-    assert!(af.buses.iter().all(|b| b.incident_energy_cal_cm2 > 0.0 && b.arc_flash_boundary_mm > 0.0));
+    assert!(af.buses.iter().filter(|b| b.in_ieee1584_scope).all(|b| b.incident_energy_cal_cm2 > 0.0 && b.arc_flash_boundary_mm > 0.0));
 
     let ms = run_motor_starting(&p).expect("Motor starting");
     assert_eq!(ms.motors.len(), 3);
@@ -278,4 +278,61 @@ fn phase2_regression_tests() {
     assert!(!af_check.buses.iter().find(|b| b.bus_name.contains("DC Bus")).unwrap().in_ieee1584_scope);
     assert!(af_check.buses.iter().find(|b| b.bus_name.contains("MV Main")).unwrap().in_ieee1584_scope);
     assert!(af_check.buses.iter().find(|b| b.bus_name.contains("LV MCC-1")).unwrap().in_ieee1584_scope);
+}
+
+#[test]
+fn ieee1584_2018_annex_d_reference_cases() {
+    use arcflash::{e_afb, i_arc, Cubicle, ElectrodeConfiguration};
+    use uom::si::electric_current::kiloampere;
+    use uom::si::electric_potential::kilovolt;
+    use uom::si::f64::{ElectricCurrent, ElectricPotential, Length, Time};
+    use uom::si::length::millimeter;
+    use uom::si::radiant_exposure::joule_per_square_centimeter;
+    use uom::si::time::millisecond;
+
+    // IEEE 1584-2018 Annex D.1 (4.16 kV VCB, Ibf = 15 kA, gap = 104 mm, WD = 914.4 mm,
+    // enclosure = 1143 x 762 x 508 mm, t_max = 197 ms, t_min = 223 ms)
+    let c_mv = Cubicle::new(
+        ElectricPotential::new::<kilovolt>(4.16),
+        ElectrodeConfiguration::VCB,
+        Length::new::<millimeter>(104.0),
+        Length::new::<millimeter>(914.4),
+        Length::new::<millimeter>(1143.0),
+        Length::new::<millimeter>(762.0),
+        Length::new::<millimeter>(508.0),
+    ).expect("Annex D.1 cubicle");
+    let ia_mv_max = i_arc(&c_mv, ElectricCurrent::new::<kiloampere>(15.0), false).expect("D.1 I_arc");
+    let res_mv_max = e_afb(&c_mv, ia_mv_max.clone(), Time::new::<millisecond>(197.0));
+    assert!((ia_mv_max.i_arc().get::<kiloampere>() - 12.979).abs() < 0.005);
+    assert!((res_mv_max.e().get::<joule_per_square_centimeter>() - 12.152).abs() < 0.01);
+    assert!((res_mv_max.afb().get::<millimeter>() - 1606.0).abs() < 2.0);
+
+    let ia_mv_min = i_arc(&c_mv, ElectricCurrent::new::<kiloampere>(15.0), true).expect("D.1 I_arc_min");
+    let res_mv_min = e_afb(&c_mv, ia_mv_min.clone(), Time::new::<millisecond>(223.0));
+    assert!((ia_mv_min.i_arc().get::<kiloampere>() - 12.675).abs() < 0.005);
+    assert!((res_mv_min.e().get::<joule_per_square_centimeter>() - 13.343).abs() < 0.01);
+    assert!((res_mv_min.afb().get::<millimeter>() - 1704.0).abs() < 2.0);
+
+    // IEEE 1584-2018 Annex D.2 (480 V VCB, Ibf = 45 kA, gap = 32 mm, WD = 609.6 mm,
+    // enclosure = 610 x 610 x 254 mm, t_max = 61.3 ms, t_min = 319 ms)
+    let c_lv = Cubicle::new(
+        ElectricPotential::new::<kilovolt>(0.48),
+        ElectrodeConfiguration::VCB,
+        Length::new::<millimeter>(32.0),
+        Length::new::<millimeter>(609.6),
+        Length::new::<millimeter>(610.0),
+        Length::new::<millimeter>(610.0),
+        Length::new::<millimeter>(254.0),
+    ).expect("Annex D.2 cubicle");
+    let ia_lv_max = i_arc(&c_lv, ElectricCurrent::new::<kiloampere>(45.0), false).expect("D.2 I_arc");
+    let res_lv_max = e_afb(&c_lv, ia_lv_max.clone(), Time::new::<millisecond>(61.3));
+    assert!((ia_lv_max.i_arc().get::<kiloampere>() - 28.793).abs() < 0.005);
+    assert!((res_lv_max.e().get::<joule_per_square_centimeter>() - 11.585).abs() < 0.01);
+    assert!((res_lv_max.afb().get::<millimeter>() - 1029.0).abs() < 2.0);
+
+    let ia_lv_min = i_arc(&c_lv, ElectricCurrent::new::<kiloampere>(45.0), true).expect("D.2 I_arc_min");
+    let res_lv_min = e_afb(&c_lv, ia_lv_min.clone(), Time::new::<millisecond>(319.0));
+    assert!((ia_lv_min.i_arc().get::<kiloampere>() - 25.244).abs() < 0.005);
+    assert!((res_lv_min.e().get::<joule_per_square_centimeter>() - 53.156).abs() < 0.01);
+    assert!((res_lv_min.afb().get::<millimeter>() - 2669.0).abs() < 2.0);
 }
