@@ -6,6 +6,36 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [1.2.0] - 2026-12-22
+
+### Safety & Trust (Phase 1)
+- **Disabled Arc Flash label PDF export** until full IEEE 1584-2018 polynomial tables are ported and validated against Annex D reference cases.
+- Added prominent **`NOT VALIDATED — DO NOT USE ON REAL EQUIPMENT`** banners in the Arc Flash UI and reports, plus solver-level `in_ieee1584_scope` checks rejecting buses outside `0.208–15 kV AC` or `BusSystem::DC`.
+- Fixed **Network Health Score** so any breaker duty failure, grounding failure, or load-flow non-convergence forces **`"Critical"` (`<= 54`)**, and unrun studies report **`0 / "Not run"`**.
+- Gated placeholder/screening studies behind **`View -> Show Experimental / Screening Studies`** (default `false`) and excluded them from default PDF/Excel reports.
+- Wired the real 3-phase phase-frame (`a-b-c`) unbalanced load flow solver (`run_unbalanced_load_flow`) instead of hardcoded offsets.
+- Kept **Network Health Dashboard** closed by default at startup so it does not cover the SLD.
+
+### Core Bug Fixes & Editing Safety (Phase 2)
+- Enforced generator **`Qmin/Qmax` reactive power limits** with outer-loop **PV → PQ switching** in Newton-Raphson / Gauss-Seidel load flow.
+- Fixed **OpenDSS importer** to fold `~` continuation lines and resolve `New LineCode.<name>` definitions.
+- Converted **Equipment Library** cables (`ohm/km`) and transformers (`%Z`) onto the target bus kV & project base MVA, with Undo snapshot on apply.
+- Fixed **Monte Carlo RNG scaling** (`seed >> 32` for full `0.85..=1.15` range).
+- Excluded the starting motor from Thevenin source impedance in **Motor Starting**.
+- Fixed **Time Series** to drive PV/BESS profiles strictly from real PV/Solar/BESS/Battery generators in the model (`0.0 MW` on IEEE 14-bus).
+- Added reference off-nominal transformer taps for **IEEE 14-bus** (`T4-7=0.978`, `T4-9=0.969`, `T5-6=0.932`, plus Bus 9 `19 Mvar` cap) and **IEEE 30-bus** (`T6-9=0.978`, `T6-10=0.969`, `T4-12=0.932`, `T28-27=0.968`).
+- Decoupled **`BusSystem::DC` buses** cleanly from the AC Y-bus and AC Jacobian.
+- Added **Parameters modal draft copy** (working Cancel), **unsaved-changes close guard** (`Save & Close` / `Discard & Close` / `Cancel`), and **Inspector Undo history**.
+- Added **updater SHA-256 verification** display and unsigned-binary warning before launching downloaded installers.
+- Made **`rustypsa-setup`** cross-platform buildable (`#[cfg(target_os = "windows")]`) and added **`.github/workflows/ci.yml`** (`ubuntu-latest` & `windows-latest`).
+
+### Standards Core Started (Phase 3)
+- Modeled transformer vector-group zero-sequence connections (`YNyn`, `YNd`, `Dyn`, `Yy`, `Dd`) affecting SLG earth-fault current.
+- Added **IEC 60909** transformer impedance correction factor **`K_T`** (Eq. 12b) and generator correction factor **`K_G`** (Eq. 18).
+- Updated **Grounding (IEEE 80)** to evaluate the highest-kV HV substation bus instead of max fault current across all buses.
+
+---
+
 ## [1.1.1] - 2026-12-22
 
 ### Added

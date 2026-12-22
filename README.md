@@ -28,9 +28,9 @@ Most commercial Power System Analysis tools (ETAP, SKM, EasyPower) are expensive
 
 Pre-built binaries for **Windows**, **Linux**, and **macOS** are published automatically on every release:
 
-👉 **[GitHub Releases (v1.1.1 Latest)](https://github.com/aswathcp/RustyPSA/releases/latest)**
+👉 **[GitHub Releases (v1.2.0 Latest)](https://github.com/aswathcp/RustyPSA/releases/latest)**
 
-- **Windows:** Download `RustyPSA-Setup-v1.1.1.exe` (single-file animated installer, no admin required, OneDrive-safe Desktop/Start Menu shortcuts, `.rpsa` file association) or the portable `.zip`.
+- **Windows:** Download `RustyPSA-Setup-v1.2.0.exe` (single-file animated installer, no admin required, OneDrive-safe Desktop/Start Menu shortcuts, `.rpsa` file association) or the portable `.zip`.
 - **Linux:** Download the `.tar.gz` archive.
 - **macOS:** Download the `.tar.gz` archive.
 - **Updates:** Use **`Help -> Check for Updates...`** inside the app for silent, non-blocking update checks with **one-click download & Install & Restart**.
@@ -52,7 +52,7 @@ Pre-built binaries for **Windows**, **Linux**, and **macOS** are published autom
 - **Short-Circuit Dashboard** & **Arc Flash Dashboard** — dedicated gauges & clickable top-hazard buses.
 - **Solver Cross-Check** (`Newton-Raphson` vs `Gauss-Seidel` parity scatter plot + `ΔV` gap chart).
 
-### 22 Analysis, Design & Planning Modules (v1.1.1)
+### 22 Analysis, Design & Planning Modules (v1.2.0)
 | Category | Modules & Standards |
 |---|---|
 | **Power Flow** | Balanced AC **Newton-Raphson** & **Gauss-Seidel**, **True 3-Phase Phase-Frame (`a-b-c`) Unbalanced Load Flow** (`VUF%`), **N-1 Contingency**, **24-Hour Time Series**, **Optimal Power Flow (OPF)**, **Monte Carlo Probabilistic LF**, **WLS State Estimation** |
@@ -107,7 +107,7 @@ cargo build --release -p rustypsa-setup
 
 ## Release History
 
-See [CHANGELOG.md](CHANGELOG.md) for full details on every version (`v0.7.0` → `v1.1.1`).
+See [CHANGELOG.md](CHANGELOG.md) for full details on every version (`v0.7.0` → `v1.2.0`).
 
 ## Contributing
 
