@@ -103,12 +103,15 @@ pub fn run_dc_pq_rel(project: &Project, lf: Option<&LoadFlowResult>) -> DcPqRelR
     }
     .to_string();
 
-    // Reliability Indices (IEEE 1366 typical industrial/distribution model)
+    // Reliability Indices (IEEE 1366 driven directly by user-entered failure rate & MTTR)
     let branches = project.branches.iter().filter(|b| b.in_service).count().max(1) as f64;
-    let saifi = (0.45 + 0.08 * branches).clamp(0.3, 3.2);
-    let caidi_hr = (1.6 + 0.04 * branches).clamp(1.2, 4.5);
+    let rp = &project.settings.reliability;
+    let lambda = rp.failure_rate_per_branch_yr.max(0.001);
+    let mttr = rp.mean_repair_time_hr.max(0.1);
+    let saifi = branches * lambda;
+    let caidi_hr = mttr;
     let saidi_hr = saifi * caidi_hr;
-    let asai_pct = ((8760.0 - saidi_hr) / 8760.0) * 100.0;
+    let asai_pct = ((8760.0 - saidi_hr).max(0.0) / 8760.0) * 100.0;
     let eens_mwh_yr = p_mw * saidi_hr;
 
     DcPqRelResult {

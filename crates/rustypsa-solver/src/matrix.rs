@@ -29,10 +29,18 @@ pub fn solve_real(a: &[f64], b: &[f64], n: usize) -> Result<Vec<f64>, SolverErro
 
         let pivot = m[col * n + col];
         for row in (col + 1)..n {
-            let factor = m[row * n + col] / pivot;
+            let entry = m[row * n + col];
+            if entry.abs() < 1e-18 {
+                m[row * n + col] = 0.0;
+                continue; // sparse-aware: skip zero elimination rows
+            }
+            let factor = entry / pivot;
             m[row * n + col] = 0.0;
             for k in (col + 1)..n {
-                m[row * n + k] -= factor * m[col * n + k];
+                let pv = m[col * n + k];
+                if pv.abs() > 1e-18 {
+                    m[row * n + k] -= factor * pv;
+                }
             }
             rhs[row] -= factor * rhs[col];
         }

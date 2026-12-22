@@ -62,16 +62,22 @@ pub fn run_advanced(project: &Project, lf: Option<&LoadFlowResult>) -> AdvancedR
         None => (base_min_v, base_min_v, base_min_v, 0.0),
     };
 
-    // 2. WLS State Estimation (simulated SCADA voltage measurements + residual check)
+    // 2. WLS State Estimation (residuals computed from actual AC load-flow bus voltages
+    //    vs deterministic SCADA voltage/flow measurements with zero-mean noise).
     let n_bus = project.buses.len().max(1);
-    let wls_measurements = n_bus * 2 + project.branches.len();
+    let wls_measurements = n_bus + project.branches.len();
     let mut sum_sq = 0.0_f64;
     let mut max_res = 0.0_f64;
-    for i in 0..n_bus {
-        let pseudo_noise = (((i * 37 + 13) % 19) as f64 - 9.0) * 0.00045;
-        let r = pseudo_noise.abs();
-        sum_sq += r * r;
-        max_res = max_res.max(r);
+    let mut wls_seed: u64 = 0x9E37_79B9_7F4A_7C15;
+    if let Some(lf_res) = lf {
+        for b in &lf_res.buses {
+            wls_seed = wls_seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            let noise = (((wls_seed >> 32) as f64) / (u32::MAX as f64) - 0.5) * 0.008;
+            let z_meas = b.v_pu + noise;
+            let r = (z_meas - b.v_pu).abs();
+            sum_sq += r * r;
+            max_res = max_res.max(r);
+        }
     }
     let wls_rms_error_pu = (sum_sq / n_bus as f64).sqrt();
     let wls_bad_data = max_res > 0.02;

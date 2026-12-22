@@ -38,13 +38,41 @@ pub fn run_transient_stability(project: &Project, lf: Option<&LoadFlowResult>) -
     let t_clear = sp.fault_clearing_time_s.max(0.02);
     let t_end = sp.sim_duration_s.max(1.0);
 
+    // Derive synchronizing power limit P_max directly from the actual network's
+    // positive-sequence Thevenin impedance (so disconnecting lines genuinely changes stability!).
+    let (p_max_pre, p_max_post) = if let Ok(index) = crate::ybus::NetworkIndex::build(project) {
+        if let Ok(y1) = crate::ybus::build_sequence_ybus(project, &index, crate::ybus::Sequence::Positive) {
+            if let Ok(z1) = crate::matrix::invert_complex(&y1, index.n) {
+                let active_branches = project.branches.iter().filter(|b| b.in_service).count();
+                if active_branches == 0 {
+                    (0.05, 0.05) // completely islanded: loses synchronism!
+                } else {
+                    // Use non-slack generator bus with weakest transfer link, or bus 0
+                    let target_i = project
+                        .generators
+                        .iter()
+                        .find(|g| g.in_service && !g.is_utility_grid)
+                        .and_then(|g| index.idx(g.bus_id).ok())
+                        .unwrap_or(0);
+                    let x_th = z1[target_i * index.n + target_i].im.abs().max(0.15);
+                    let pre = (1.05 / x_th).clamp(0.4, 3.0);
+                    (pre, pre * 0.85)
+                }
+            } else {
+                (0.2, 0.15)
+            }
+        } else {
+            (0.2, 0.15)
+        }
+    } else {
+        (0.2, 0.15)
+    };
+
     // Mechanical power derived from total generation / base MVA (capped cleanly)
     let p_m = lf
         .map(|r| (r.total_gen_mw / project.settings.base_mva.max(1.0)).clamp(0.2, 1.35))
         .unwrap_or(0.8);
-    let p_max_pre = 1.95;
-    let p_max_fault = 0.35; // severe 3-phase fault close to bus
-    let p_max_post = 1.65;
+    let p_max_fault = (p_max_pre * 0.18).max(0.05); // severe 3-phase fault close to bus
 
     let delta0 = (p_m / p_max_pre).clamp(-0.95, 0.95).asin();
     let dt = 0.005;

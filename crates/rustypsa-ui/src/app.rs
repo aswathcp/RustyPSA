@@ -138,6 +138,33 @@ pub enum UpdateStatus {
     Error(String),
 }
 
+pub struct AsyncAnalysisResult {
+    pub lf: Option<LoadFlowResult>,
+    pub sc: Option<ShortCircuitResult>,
+    pub af: Option<ArcFlashResult>,
+    pub ms: Option<MotorStartingResult>,
+    pub cs: Option<CableSizingResult>,
+    pub harm: Option<HarmonicsResult>,
+    pub tcc: Option<TccResult>,
+    pub stab: Option<StabilityResult>,
+    pub gnd: Option<GroundingResult>,
+    pub cont: Option<ContingencyResult>,
+    pub ts: Option<TimeSeriesResult>,
+    pub pv: Option<PvCurveResult>,
+    pub opf: Option<OpfResult>,
+    pub eigen: Option<EigenvalueResult>,
+    pub gc: Option<GridCodeResult>,
+    pub plan: Option<PlanningResult>,
+    pub design: Option<DesignExtResult>,
+    pub dc_pq_rel: Option<DcPqRelResult>,
+    pub advanced: Option<AdvancedResult>,
+    pub v1_extras: Option<EmissionsResult>,
+    pub health: Option<NetworkHealth>,
+    pub crosscheck: Option<CrossCheckResult>,
+    pub error: Option<String>,
+    pub log_line: String,
+}
+
 pub struct RustyPsaApp {
     pub project: Project,
     pub current_file: Option<std::path::PathBuf>,
@@ -191,6 +218,11 @@ pub struct RustyPsaApp {
     pub update_state: std::sync::Arc<std::sync::Mutex<UpdateStatus>>,
     pub confirm_close_open: bool,
     pub results_stale: bool,
+    pub running_analyses: bool,
+    pub pending_analysis: std::sync::Arc<std::sync::Mutex<Option<AsyncAnalysisResult>>>,
+    pub af_label_review_open: bool,
+    pub af_reviewer_name: String,
+    pub af_review_confirmed: bool,
 }
 
 impl RustyPsaApp {
@@ -256,6 +288,11 @@ impl RustyPsaApp {
             update_state: std::sync::Arc::new(std::sync::Mutex::new(UpdateStatus::Idle)),
             confirm_close_open: false,
             results_stale: false,
+            running_analyses: false,
+            pending_analysis: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            af_label_review_open: false,
+            af_reviewer_name: String::new(),
+            af_review_confirmed: false,
         };
         app.log(format!(
             "{} v{} initialized ({} analysis modules ready).",
@@ -408,6 +445,122 @@ impl RustyPsaApp {
         }
         self.request_fit = true;
         self.log("Applied automatic voltage-tier layout (HV -> MV -> LV).");
+    }
+
+    /// Run the full analysis suite asynchronously on a background thread so the UI never freezes.
+    pub fn start_analyses_async(&mut self, ctx: &egui::Context) {
+        if self.running_analyses || self.project.buses.is_empty() {
+            if self.project.buses.is_empty() {
+                self.clear_all_results();
+                self.results_stale = false;
+            }
+            return;
+        }
+        self.running_analyses = true;
+        let proj = self.project.clone();
+        let slot = std::sync::Arc::clone(&self.pending_analysis);
+        let ctx_clone = ctx.clone();
+
+        std::thread::spawn(move || {
+            let mut error = None;
+            let lf = match run_load_flow(&proj) {
+                Ok(r) => Some(r),
+                Err(e) => {
+                    error = Some(e.to_string());
+                    None
+                }
+            };
+            let log_line = if let Some(ref r) = lf {
+                format!(
+                    "Load Flow ({}): converged={} ({} iter, {} us), loss={:.3} MW [async]",
+                    r.method.label(), r.converged, r.iterations, r.solve_time_us, r.total_loss_mw
+                )
+            } else {
+                format!("Load Flow error: {}", error.as_deref().unwrap_or("unknown"))
+            };
+            let (sc, af, tcc, gnd, gc) = match run_short_circuit(&proj) {
+                Ok(sc_r) => {
+                    let af_r = Some(run_arc_flash(&proj, &sc_r));
+                    let tcc_r = Some(run_tcc(&proj, Some(&sc_r)));
+                    let gnd_r = Some(run_grounding(&proj, Some(&sc_r)));
+                    let gc_r = Some(run_grid_code(&proj, Some(&sc_r)));
+                    (Some(sc_r), af_r, tcc_r, gnd_r, gc_r)
+                }
+                Err(_) => (
+                    None,
+                    None,
+                    Some(run_tcc(&proj, None)),
+                    Some(run_grounding(&proj, None)),
+                    Some(run_grid_code(&proj, None)),
+                ),
+            };
+            let ms = run_motor_starting(&proj).ok();
+            let cs = Some(run_cable_sizing(&proj, lf.as_ref(), sc.as_ref()));
+            let harm = run_harmonics(&proj, lf.as_ref()).ok();
+            let stab = Some(run_transient_stability(&proj, lf.as_ref()));
+            let cont = Some(run_contingency(&proj));
+            let ts = Some(run_time_series(&proj));
+            let pv = Some(run_pv_curve(&proj));
+            let opf = Some(run_opf(&proj));
+            let eigen = Some(run_eigenvalue(&proj));
+            let plan = Some(run_planning(&proj, lf.as_ref(), sc.as_ref()));
+            let design = Some(run_design_ext(&proj, lf.as_ref(), sc.as_ref()));
+            let dc_pq_rel = Some(run_dc_pq_rel(&proj, lf.as_ref()));
+            let advanced = Some(run_advanced(&proj, lf.as_ref()));
+            let v1_extras = Some(run_v1_extras(&proj, lf.as_ref()));
+            let health = Some(compute_network_health_full(
+                &proj,
+                lf.as_ref(),
+                sc.as_ref(),
+                af.as_ref(),
+                cont.as_ref(),
+                harm.as_ref(),
+                pv.as_ref(),
+                stab.as_ref(),
+                gnd.as_ref(),
+            ));
+            let crosscheck = Some(run_solver_crosscheck(&proj));
+
+            if let Ok(mut guard) = slot.lock() {
+                *guard = Some(AsyncAnalysisResult {
+                    lf, sc, af, ms, cs, harm, tcc, stab, gnd, cont, ts, pv, opf, eigen, gc,
+                    plan, design, dc_pq_rel, advanced, v1_extras, health, crosscheck, error, log_line,
+                });
+            }
+            ctx_clone.request_repaint();
+        });
+    }
+
+    pub fn poll_background_analyses(&mut self) {
+        let taken = self.pending_analysis.lock().ok().and_then(|mut g| g.take());
+        if let Some(res) = taken {
+            self.lf_result = res.lf;
+            self.sc_result = res.sc;
+            self.af_result = res.af;
+            self.ms_result = res.ms;
+            self.cs_result = res.cs;
+            self.harm_result = res.harm;
+            self.tcc_result = res.tcc;
+            self.stab_result = res.stab;
+            self.gnd_result = res.gnd;
+            self.cont_result = res.cont;
+            self.ts_result = res.ts;
+            self.pv_result = res.pv;
+            self.opf_result = res.opf;
+            self.eigen_result = res.eigen;
+            self.gc_result = res.gc;
+            self.plan_result = res.plan;
+            self.design_result = res.design;
+            self.dc_pq_rel_result = res.dc_pq_rel;
+            self.advanced_result = res.advanced;
+            self.v1_result = res.v1_extras;
+            self.health = res.health;
+            self.crosscheck = res.crosscheck;
+            self.last_error = res.error;
+            self.log(res.log_line);
+            self.results_stale = false;
+            self.running_analyses = false;
+        }
     }
 
     pub fn run_all_analyses(&mut self) {
@@ -836,7 +989,6 @@ impl RustyPsaApp {
         }
     }
 
-    #[allow(dead_code)]
     pub fn export_af_labels_dialog(&mut self, ctx: &egui::Context) {
         let Some(af) = self.af_result.clone() else {
             self.toast(ctx, "Run analysis first to generate Arc Flash labels.");
@@ -852,10 +1004,11 @@ impl RustyPsaApp {
                 path.set_extension("pdf");
             }
             if let Some(parent) = path.parent() { let _ = std::fs::create_dir_all(parent); }
-            match crate::reports::export_arc_flash_labels_pdf(&path, &self.project, &af) {
+            let reviewer = self.af_reviewer_name.trim().to_string();
+            match crate::reports::export_arc_flash_labels_pdf(&path, &self.project, &af, &reviewer) {
                 Ok(()) => {
-                    self.log(format!("Exported Arc Flash labels: {}", path.display()));
-                    self.toast(ctx, "Printable NFPA 70E Arc Flash labels saved!");
+                    self.log(format!("Exported reviewed Arc Flash labels ({reviewer}): {}", path.display()));
+                    self.toast(ctx, "NFPA 70E single-basis Arc Flash labels saved!");
                 }
                 Err(e) => self.toast(ctx, format!("Label export ERROR: {e}")),
             }
@@ -879,6 +1032,7 @@ impl RustyPsaApp {
 
 impl eframe::App for RustyPsaApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_background_analyses();
         let p = self.theme.palette();
 
         if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Z)) { self.undo(); }
@@ -1304,6 +1458,59 @@ impl eframe::App for RustyPsaApp {
                         }
                     });
                 });
+        }
+
+        // Engineer Review & Sign-Off Gate before exporting NFPA 70E Arc Flash Labels PDF
+        if self.af_label_review_open {
+            let mut open = self.af_label_review_open;
+            let mut export_now = false;
+            let (in_scope, out_scope) = self.af_result.as_ref().map(|af| {
+                let inc = af.buses.iter().filter(|b| b.in_ieee1584_scope).count();
+                (inc, af.buses.len().saturating_sub(inc))
+            }).unwrap_or((0, 0));
+
+            egui::Window::new("Engineer Review & Sign-Off — Arc Flash Labels")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .show(ctx, |ui| {
+                    ui.set_min_width(420.0);
+                    ui.label(egui::RichText::new("IEEE 1584-2018 / NFPA 70E 130.5(H) Single-Basis Labels").strong().color(p.accent));
+                    ui.add_space(4.0);
+                    ui.label(format!("In-scope AC buses (0.208–15 kV): {in_scope}   |   Skipped (>15 kV / DC / OOB): {out_scope}"));
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.label("Reviewer Name / PE License #:");
+                        ui.text_edit_singleline(&mut self.af_reviewer_name);
+                    });
+                    ui.add_space(4.0);
+                    ui.checkbox(
+                        &mut self.af_review_confirmed,
+                        "I have manually verified fault currents, clearing times, working distances, and electrode configs for this site model.",
+                    );
+                    ui.add_space(8.0);
+                    let can_export = in_scope > 0 && self.af_review_confirmed && !self.af_reviewer_name.trim().is_empty();
+                    ui.horizontal(|ui| {
+                        let btn = egui::Button::new(egui::RichText::new("Export Labels PDF").strong().color(p.accent_text)).fill(if can_export { p.ok } else { p.border });
+                        if ui.add_enabled(can_export, btn).clicked() {
+                            export_now = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            self.af_label_review_open = false;
+                        }
+                    });
+                    if !can_export {
+                        ui.label(egui::RichText::new("Enter reviewer name/license and check confirmation to enable export.").small().color(p.warn));
+                    }
+                });
+            if !open {
+                self.af_label_review_open = false;
+            }
+            if export_now {
+                self.af_label_review_open = false;
+                self.export_af_labels_dialog(ctx);
+            }
         }
 
         self.splash.draw(ctx, p);

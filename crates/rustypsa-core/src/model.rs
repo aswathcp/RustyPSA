@@ -141,6 +141,21 @@ impl Default for ShortCircuitParams {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReliabilityParams {
+    pub failure_rate_per_branch_yr: f64,
+    pub mean_repair_time_hr: f64,
+}
+
+impl Default for ReliabilityParams {
+    fn default() -> Self {
+        Self {
+            failure_rate_per_branch_yr: 0.12,
+            mean_repair_time_hr: 2.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SystemSettings {
     pub frequency_hz: f64,
     pub base_mva: f64,
@@ -159,6 +174,8 @@ pub struct SystemSettings {
     pub stability: StabilityParams,
     #[serde(default)]
     pub short_circuit: ShortCircuitParams,
+    #[serde(default)]
+    pub reliability: ReliabilityParams,
 }
 
 impl Default for SystemSettings {
@@ -178,6 +195,7 @@ impl Default for SystemSettings {
             grounding: GroundingParams::default(),
             stability: StabilityParams::default(),
             short_circuit: ShortCircuitParams::default(),
+            reliability: ReliabilityParams::default(),
         }
     }
 }
@@ -431,6 +449,7 @@ fn default_vector_group() -> String {
 }
 
 impl Branch {
+    #[allow(clippy::too_many_arguments)]
     pub fn line(
         id: ElementId,
         name: impl Into<String>,
@@ -463,6 +482,7 @@ impl Branch {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn transformer(
         id: ElementId,
         name: impl Into<String>,
@@ -494,6 +514,7 @@ impl Branch {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn cable(
         id: ElementId,
         name: impl Into<String>,

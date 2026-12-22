@@ -55,8 +55,37 @@ pub struct CableSizingResult {
     pub cables: Vec<CableSizingItem>,
 }
 
+/// IEC 60364-5-52 / Table B.52.12 base ampacity tables (Cu/XLPE, 3 loaded conductors, 30°C air / 20°C soil).
+/// Separate lookup tables per installation method (ratios vary nonlinearly with cross-section!).
+const AMPACITY_TRAY_AIR: &[(f64, f64)] = &[
+    (1.5, 23.0), (2.5, 31.0), (4.0, 42.0), (6.0, 54.0), (10.0, 75.0), (16.0, 100.0),
+    (25.0, 127.0), (35.0, 158.0), (50.0, 192.0), (70.0, 246.0), (95.0, 298.0), (120.0, 346.0),
+    (150.0, 399.0), (185.0, 456.0), (240.0, 538.0), (300.0, 621.0), (400.0, 741.0), (500.0, 855.0), (630.0, 995.0),
+];
+const AMPACITY_CONDUIT_WALL: &[(f64, f64)] = &[
+    (1.5, 17.5), (2.5, 24.0), (4.0, 32.0), (6.0, 41.0), (10.0, 57.0), (16.0, 76.0),
+    (25.0, 96.0), (35.0, 119.0), (50.0, 144.0), (70.0, 184.0), (95.0, 223.0), (120.0, 259.0),
+    (150.0, 299.0), (185.0, 341.0), (240.0, 403.0), (300.0, 464.0), (400.0, 550.0), (500.0, 628.0), (630.0, 720.0),
+];
+const AMPACITY_DIRECT_BURIED: &[(f64, f64)] = &[
+    (1.5, 24.0), (2.5, 32.0), (4.0, 41.0), (6.0, 51.0), (10.0, 68.0), (16.0, 89.0),
+    (25.0, 114.0), (35.0, 138.0), (50.0, 163.0), (70.0, 202.0), (95.0, 240.0), (120.0, 274.0),
+    (150.0, 310.0), (185.0, 348.0), (240.0, 404.0), (300.0, 456.0), (400.0, 520.0), (500.0, 588.0), (630.0, 665.0),
+];
+const AMPACITY_UNDERGROUND_DUCT: &[(f64, f64)] = &[
+    (1.5, 20.0), (2.5, 27.0), (4.0, 35.0), (6.0, 44.0), (10.0, 59.0), (16.0, 77.0),
+    (25.0, 99.0), (35.0, 120.0), (50.0, 142.0), (70.0, 176.0), (95.0, 210.0), (120.0, 240.0),
+    (150.0, 272.0), (185.0, 307.0), (240.0, 357.0), (300.0, 403.0), (400.0, 462.0), (500.0, 522.0), (630.0, 590.0),
+];
+
 fn base_ampacity_for(size_mm2: f64, material: ConductorMaterial, insulation: InsulationType, method: InstallMethod) -> f64 {
-    let base_cu_xlpe = STANDARD_SIZES
+    let table = match method {
+        InstallMethod::TrayFreeAir => AMPACITY_TRAY_AIR,
+        InstallMethod::ConduitInWall => AMPACITY_CONDUIT_WALL,
+        InstallMethod::DirectBuried => AMPACITY_DIRECT_BURIED,
+        InstallMethod::UndergroundDuct => AMPACITY_UNDERGROUND_DUCT,
+    };
+    let base_cu_xlpe = table
         .iter()
         .min_by(|a, b| (a.0 - size_mm2).abs().partial_cmp(&(b.0 - size_mm2).abs()).unwrap())
         .map(|x| x.1)
@@ -70,14 +99,8 @@ fn base_ampacity_for(size_mm2: f64, material: ConductorMaterial, insulation: Ins
         InsulationType::XLPE => 1.0,
         InsulationType::PVC => 0.82,
     };
-    let method_factor = match method {
-        InstallMethod::TrayFreeAir => 1.0,
-        InstallMethod::ConduitInWall => 0.78,
-        InstallMethod::DirectBuried => 0.88,
-        InstallMethod::UndergroundDuct => 0.75,
-    };
 
-    base_cu_xlpe * mat_factor * ins_factor * method_factor
+    base_cu_xlpe * mat_factor * ins_factor
 }
 
 fn temp_derating(ambient_c: f64, insulation: InsulationType) -> f64 {

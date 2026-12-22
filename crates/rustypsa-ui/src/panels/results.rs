@@ -703,7 +703,28 @@ pub fn draw_results(app: &mut RustyPsaApp, ui: &mut Ui) {
         ResultTab::LoadList => {
             let mut total_kw = 0.0_f64;
             let mut total_kvar = 0.0_f64;
-            ui.label(RichText::new("Connected Load List & Panel Schedule").strong().color(p.accent));
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Connected Load List & Panel Schedule").strong().color(p.accent));
+                if ui.small_button("Copy TSV for Excel").clicked() {
+                    let mut tsv = String::from("Tag\tType\tBus\tkV\tP_kW\tQ_kvar\tS_kVA\tPF\n");
+                    for l in &app.project.loads {
+                        let kv = app.project.find_bus(l.bus_id).map(|b| b.nominal_kv).unwrap_or(0.4).max(0.1);
+                        let kw = l.p_mw * 1000.0;
+                        let kvar = l.q_mvar * 1000.0;
+                        let kva = (kw * kw + kvar * kvar).sqrt();
+                        let pf = if kva > 1e-3 { kw / kva } else { 1.0 };
+                        tsv.push_str(&format!("{}\tStatic\t{}\t{kv:.2}\t{kw:.1}\t{kvar:.1}\t{kva:.1}\t{pf:.2}\n", l.name, app.project.bus_name(l.bus_id)));
+                    }
+                    for m in &app.project.motors {
+                        let kv = app.project.find_bus(m.bus_id).map(|b| b.nominal_kv).unwrap_or(0.4).max(0.1);
+                        let kw = m.input_mw() * 1000.0;
+                        let kvar = m.input_mvar() * 1000.0;
+                        let kva = (kw * kw + kvar * kvar).sqrt();
+                        tsv.push_str(&format!("{}\tMotor\t{}\t{kv:.2}\t{kw:.1}\t{kvar:.1}\t{kva:.1}\t{:.2}\n", m.name, app.project.bus_name(m.bus_id), m.power_factor));
+                    }
+                    ui.ctx().copy_text(tsv);
+                }
+            });
             egui::Grid::new("load_list_tbl").striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
                 for h in ["Tag", "Type", "Bus", "kV", "P (kW)", "Q (kvar)", "S (kVA)", "PF", "I_FL (A)"] {
                     ui.label(RichText::new(h).strong().color(p.text_muted));

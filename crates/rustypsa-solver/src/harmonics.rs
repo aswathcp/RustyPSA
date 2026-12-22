@@ -38,18 +38,89 @@ pub struct HarmonicsResult {
     pub buses: Vec<BusHarmonicResult>,
 }
 
-/// IEEE 519 harmonic distortion & frequency-scaled impedance scan.
+/// IEEE 519 harmonic distortion with true frequency-dependent `Y(h)` admittance matrix scan.
+/// Models series skin-effect (`R * sqrt(h)`), inductive reactance (`j * h * X`),
+/// and shunt capacitive susceptance (`j * h * B`) to capture real network resonance!
 pub fn run_harmonics(project: &Project, lf: Option<&LoadFlowResult>) -> Result<HarmonicsResult, SolverError> {
     let index = NetworkIndex::build(project)?;
     let n = index.n;
     let base_mva = project.settings.base_mva.max(1e-6);
 
-    let y1 = build_sequence_ybus(project, &index, Sequence::Positive)?;
-    let z1 = invert_complex(&y1, n)?;
+    // Precompute true harmonic driving-point impedance Z_hh for each harmonic order h
+    let mut z_diag_by_h: Vec<(usize, f64, Vec<Complex64>)> = Vec::with_capacity(HARMONIC_ORDERS.len());
+    for &(h, frac) in HARMONIC_ORDERS {
+        let hf = h as f64;
+        let sqrt_h = hf.sqrt();
+        let mut yh = vec![Complex64::new(0.0, 0.0); n * n];
+        for (i, bus) in project.buses.iter().enumerate() {
+            if bus.shunt_b_mvar.abs() > 1e-12 {
+                // Capacitive susceptance scales linearly with frequency h
+                yh[i * n + i] += Complex64::new(0.0, (bus.shunt_b_mvar / base_mva) * hf);
+            }
+        }
+        for br in &project.branches {
+            if !br.in_service {
+                continue;
+            }
+            let i = index.idx(br.from_bus)?;
+            let j = index.idx(br.to_bus)?;
+            if project.buses[i].system == rustypsa_core::BusSystem::DC
+                || project.buses[j].system == rustypsa_core::BusSystem::DC
+            {
+                continue;
+            }
+            let z_h = Complex64::new(br.r_pu * sqrt_h, br.x_pu * hf);
+            if z_h.norm() < 1e-12 {
+                continue;
+            }
+            let y_s = Complex64::new(1.0, 0.0) / z_h;
+            let y_sh = Complex64::new(0.0, br.b_pu * 0.5 * hf);
+            yh[i * n + i] += y_s + y_sh;
+            yh[j * n + j] += y_s + y_sh;
+            yh[i * n + j] -= y_s;
+            yh[j * n + i] -= y_s;
+        }
+        // Add harmonic-scaled generator/grid source admittances
+        for g in &project.generators {
+            if !g.in_service {
+                continue;
+            }
+            let i = index.idx(g.bus_id)?;
+            let (r_g, x_g) = if g.is_utility_grid && g.sc_mva > 1e-3 {
+                let z_mag = base_mva / g.sc_mva;
+                let xr = 1.0 / g.rx_ratio.max(0.01);
+                let xv = z_mag * xr / (1.0 + xr * xr).sqrt();
+                (xv * g.rx_ratio, xv)
+            } else {
+                let s_scale = base_mva / g.s_rated_mva.max(0.1);
+                let xv = g.x_d_pp_pu * s_scale;
+                (xv * g.rx_ratio, xv.max(1e-5))
+            };
+            let z_gh = Complex64::new(r_g * sqrt_h, x_g * hf);
+            if z_gh.norm() > 1e-12 {
+                yh[i * n + i] += Complex64::new(1.0, 0.0) / z_gh;
+            }
+        }
+        // Keep decoupled DC buses non-singular
+        for i in 0..n {
+            if yh[i * n + i].norm() < 1e-10 {
+                yh[i * n + i] = Complex64::new(1.0, 1.0);
+            }
+        }
+        let z_diag = match invert_complex(&yh, n) {
+            Ok(zh) => (0..n).map(|i| zh[i * n + i]).collect(),
+            Err(_) => {
+                // Fallback to scaled positive-sequence Y1 diagonal if singular at resonance
+                let y1 = build_sequence_ybus(project, &index, Sequence::Positive)?;
+                let z1 = invert_complex(&y1, n)?;
+                (0..n).map(|i| Complex64::new(z1[i * n + i].re * sqrt_h, z1[i * n + i].im * hf)).collect()
+            }
+        };
+        z_diag_by_h.push((h, frac, z_diag));
+    }
 
     let mut buses = Vec::with_capacity(n);
     for (i, bus) in project.buses.iter().enumerate() {
-        let z_base = z1[i * n + i];
         let p_load = lf
             .and_then(|r| r.buses.iter().find(|b| b.bus_id == bus.id))
             .map(|b| b.p_load_mw)
@@ -60,7 +131,6 @@ pub fn run_harmonics(project: &Project, lf: Option<&LoadFlowResult>) -> Result<H
         let mut sum_i2 = 0.0;
         let mut spectrum = Vec::with_capacity(HARMONIC_ORDERS.len());
 
-        // Approximate nonlinear load mix ratio
         let nl_share = if bus.nominal_kv <= 1.0 {
             0.35
         } else if bus.nominal_kv <= 35.0 {
@@ -69,14 +139,13 @@ pub fn run_harmonics(project: &Project, lf: Option<&LoadFlowResult>) -> Result<H
             0.10
         };
 
-        for &(h, frac) in HARMONIC_ORDERS {
-            // Frequency-scaled driving point impedance Z(h) = R*sqrt(h) + j*h*X
-            let z_h = Complex64::new(z_base.re * (h as f64).sqrt(), z_base.im * h as f64);
+        for (h, frac, z_diag) in &z_diag_by_h {
+            let z_h = z_diag[i];
             let i_h_pu = i_fund_pu * nl_share * frac;
             let v_h_pct = (z_h.norm() * i_h_pu * 100.0).min(25.0);
             sum_v2 += v_h_pct * v_h_pct;
             sum_i2 += (nl_share * frac * 100.0).powi(2);
-            spectrum.push((h, v_h_pct));
+            spectrum.push((*h, v_h_pct));
         }
 
         let thd_v_pct = sum_v2.sqrt();

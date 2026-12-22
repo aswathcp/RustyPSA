@@ -336,3 +336,82 @@ fn ieee1584_2018_annex_d_reference_cases() {
     assert!((res_lv_min.e().get::<joule_per_square_centimeter>() - 53.156).abs() < 0.01);
     assert!((res_lv_min.afb().get::<millimeter>() - 2669.0).abs() < 2.0);
 }
+
+#[test]
+fn phase5_network_coupled_stability_and_harmonics() {
+    // 1. Disconnecting every line must change Transient Stability & lose synchronism
+    let mut p = preset_ieee_9_bus();
+    let lf = run_load_flow(&p).expect("LF");
+    let stab_connected = run_transient_stability(&p, Some(&lf));
+    for br in &mut p.branches {
+        br.in_service = false;
+    }
+    let stab_islanded = run_transient_stability(&p, Some(&lf));
+    assert!(
+        (stab_connected.max_angle_deg - stab_islanded.max_angle_deg).abs() > 1.0,
+        "Disconnecting all lines must change transient stability swing!"
+    );
+    assert!(!stab_islanded.stable, "Completely disconnected network must be unstable");
+
+    // 2. Adding a shunt capacitor must change Y(h) harmonic scan THD-V%
+    let p_h1 = preset_industrial_plant();
+    let h_base = run_harmonics(&p_h1, None).expect("Base harmonics");
+    let mut p_h2 = preset_industrial_plant();
+    if let Some(bus) = p_h2.buses.iter_mut().find(|b| b.name.contains("MV Main")) {
+        bus.shunt_b_mvar = 12.0;
+    }
+    let h_cap = run_harmonics(&p_h2, None).expect("Cap harmonics");
+    let t1 = h_base.buses.iter().find(|b| b.bus_name.contains("MV Main")).unwrap().thd_v_pct;
+    let t2 = h_cap.buses.iter().find(|b| b.bus_name.contains("MV Main")).unwrap().thd_v_pct;
+    assert!((t1 - t2).abs() > 1e-4, "Shunt cap must change Y(h) harmonic scan ({t1} vs {t2})");
+
+    // 3. Cable Sizing uses distinct IEC 60364-5-52 installation-method tables (non-constant ratio)
+    let mut p_air = preset_industrial_plant();
+    let mut p_duct = preset_industrial_plant();
+    for br in &mut p_air.branches {
+        br.cable.install_method = rustypsa_core::InstallMethod::TrayFreeAir;
+    }
+    for br in &mut p_duct.branches {
+        br.cable.install_method = rustypsa_core::InstallMethod::UndergroundDuct;
+    }
+    let cs_air = run_cable_sizing(&p_air, None, None);
+    let cs_duct = run_cable_sizing(&p_duct, None, None);
+    assert!(cs_air.cables[0].derated_ampacity_a > cs_duct.cables[0].derated_ampacity_a);
+
+    // 4. TCC pairs relays by actual network branch topology (MV Main <-> MV Process, MV Main <-> LV MCC-1)
+    let sc_t = run_short_circuit(&p_air).expect("SC for TCC");
+    let tcc_t = run_tcc(&p_air, Some(&sc_t));
+    assert!(!tcc_t.cti_checks.is_empty(), "Adjacent relays connected by branches must generate CTI checks");
+    assert!(tcc_t.cti_checks.iter().any(|c| c.upstream.contains("Incomer") && c.downstream.contains("Feeder")));
+}
+
+#[test]
+fn reliability_user_params_and_100_bus_speed() {
+    // 1. User reliability parameters directly drive SAIFI / SAIDI / ASAI
+    let mut p = preset_ieee_5_bus();
+    p.settings.reliability.failure_rate_per_branch_yr = 0.20;
+    p.settings.reliability.mean_repair_time_hr = 3.0;
+    let rel1 = run_dc_pq_rel(&p, None);
+    let n_br = p.branches.len() as f64;
+    assert!((rel1.saifi - n_br * 0.20).abs() < 1e-4);
+    assert!((rel1.saidi_hr - n_br * 0.60).abs() < 1e-4);
+
+    // 2. 100-bus meshed grid converges rapidly with sparse-aware NR Jacobian
+    let mut big = rustypsa_core::Project::new("100-Bus Benchmark", "Speed test");
+    let mut ids = Vec::with_capacity(100);
+    for i in 0..100 {
+        let bt = if i == 0 { rustypsa_core::BusType::Slack } else { rustypsa_core::BusType::PQ };
+        ids.push(big.add_bus(format!("B{i}"), 132.0, bt, (i % 10) as f32 * 100.0, (i / 10) as f32 * 100.0));
+    }
+    let gid = big.alloc_id();
+    big.generators.push(rustypsa_core::Generator::utility_grid(gid, "Grid", ids[0], 5000.0, 0.1, 1.02));
+    for i in 0..99 {
+        let bid = big.alloc_id();
+        big.branches.push(rustypsa_core::Branch::line(bid, format!("L{i}"), ids[i], ids[i + 1], 0.002, 0.008, 0.002, 400.0, 5.0));
+        let lid = big.alloc_id();
+        big.loads.push(rustypsa_core::Load::new(lid, format!("Ld{i}"), ids[i + 1], 0.8, 0.25));
+    }
+    let lf = run_load_flow(&big).expect("100-bus LF");
+    assert!(lf.converged, "100-bus grid should converge");
+    assert!(lf.solve_time_us < 250_000, "100-bus NR took too long: {} us", lf.solve_time_us);
+}

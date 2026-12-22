@@ -94,33 +94,47 @@ pub fn run_tcc(project: &Project, sc: Option<&ShortCircuitResult>) -> TccResult 
         });
     }
 
-    // Compute Coordination Time Interval (CTI) margins between adjacent relays sorted by trip speed
+    // Compute Coordination Time Interval (CTI) margins between topologically adjacent relays
+    // connected by an in-service branch (upstream = higher kV or faster-source side).
     let mut cti_checks = Vec::new();
-    let mut sorted = relays.clone();
-    sorted.sort_by(|a, b| a.trip_time_s.partial_cmp(&b.trip_time_s).unwrap_or(std::cmp::Ordering::Equal));
-    for pair in sorted.windows(2) {
-        let down = &pair[0];
-        let up = &pair[1];
-        let ref_i = down.fault_current_a.min(up.fault_current_a).max(down.pickup_a.max(up.pickup_a) * 2.0);
-        let t_down = relay_trip_time(down.curve, ref_i, down.pickup_a, down.tds, 0.0);
-        let t_up = relay_trip_time(up.curve, ref_i, up.pickup_a, up.tds, 0.0);
-        let cti_ms = (t_up - t_down) * 1000.0;
-        let status = if cti_ms >= 250.0 {
-            "OK (>= 250 ms)".to_string()
-        } else if cti_ms >= 150.0 {
-            "MARGINAL".to_string()
-        } else {
-            "MISCOORD".to_string()
-        };
-        cti_checks.push(TccCtiCheck {
-            downstream: down.name.clone(),
-            upstream: up.name.clone(),
-            ref_fault_a: ref_i,
-            t_down_s: t_down,
-            t_up_s: t_up,
-            cti_ms,
-            status,
-        });
+    let active_relays: Vec<_> = project.relays.iter().filter(|r| r.in_service).collect();
+    for br in &project.branches {
+        if !br.in_service {
+            continue;
+        }
+        let kv_from = project.find_bus(br.from_bus).map(|b| b.nominal_kv).unwrap_or(0.0);
+        let kv_to = project.find_bus(br.to_bus).map(|b| b.nominal_kv).unwrap_or(0.0);
+        let (up_bus, dn_bus) = if kv_from >= kv_to { (br.from_bus, br.to_bus) } else { (br.to_bus, br.from_bus) };
+        for ru in active_relays.iter().filter(|r| r.bus_id == up_bus) {
+            for rd in active_relays.iter().filter(|r| r.bus_id == dn_bus) {
+                let (Some(up_res), Some(dn_res)) = (
+                    relays.iter().find(|x| x.relay_id == ru.id),
+                    relays.iter().find(|x| x.relay_id == rd.id),
+                ) else {
+                    continue;
+                };
+                let ref_i = dn_res.fault_current_a.min(up_res.fault_current_a).max(dn_res.pickup_a.max(up_res.pickup_a) * 2.0);
+                let t_down = relay_trip_time(dn_res.curve, ref_i, dn_res.pickup_a, dn_res.tds, 0.0);
+                let t_up = relay_trip_time(up_res.curve, ref_i, up_res.pickup_a, up_res.tds, 0.0);
+                let cti_ms = (t_up - t_down) * 1000.0;
+                let status = if cti_ms >= 250.0 {
+                    "OK (>= 250 ms)".to_string()
+                } else if cti_ms >= 150.0 {
+                    "MARGINAL".to_string()
+                } else {
+                    "MISCOORD".to_string()
+                };
+                cti_checks.push(TccCtiCheck {
+                    downstream: dn_res.name.clone(),
+                    upstream: up_res.name.clone(),
+                    ref_fault_a: ref_i,
+                    t_down_s: t_down,
+                    t_up_s: t_up,
+                    cti_ms,
+                    status,
+                });
+            }
+        }
     }
 
     TccResult { relays, cti_checks }

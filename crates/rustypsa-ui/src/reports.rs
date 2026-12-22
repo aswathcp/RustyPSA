@@ -829,14 +829,27 @@ fn pdf_escape(s: &str) -> String {
 }
 
 /// Export printable NFPA 70E Arc Flash Warning/Danger Labels (2x2 sticker grid per A4 page).
+///
+/// Follows NFPA 70E 130.5(H) single-basis labeling: prints **Incident Energy** (never both
+/// Incident Energy and PPE Category on the same label), skips buses outside IEEE 1584-2018 scope,
+/// and prints the user-entered clearing time (`t_arc`).
 #[allow(dead_code)]
-pub fn export_arc_flash_labels_pdf(path: &Path, project: &Project, af: &ArcFlashResult) -> Result<(), String> {
+pub fn export_arc_flash_labels_pdf(
+    path: &Path,
+    project: &Project,
+    af: &ArcFlashResult,
+    reviewer: &str,
+) -> Result<(), String> {
+    let in_scope_buses: Vec<_> = af.buses.iter().filter(|b| b.in_ieee1584_scope).collect();
+    if in_scope_buses.is_empty() {
+        return Err("No buses are within IEEE 1584-2018 scope (0.208–15 kV AC).".to_string());
+    }
     let page_w = 595.0_f32;
     let page_h = 842.0_f32;
     let mut page_streams = Vec::new();
     let ts_str = Utc::now().format("%Y-%m-%d").to_string();
 
-    for chunk in af.buses.chunks(4) {
+    for chunk in in_scope_buses.chunks(4) {
         let mut s = String::new();
         for (idx, b) in chunk.iter().enumerate() {
             let col = (idx % 2) as f32;
@@ -860,26 +873,28 @@ pub fn export_arc_flash_labels_pdf(path: &Path, project: &Project, af: &ArcFlash
             let _ = writeln!(s, "0.08 0.12 0.20 rg BT /F3 13 Tf {:.1} {:.1} Td ({}) Tj ET", lx + 14.0, ly + lh - 80.0, pdf_escape(&trunc(&b.bus_name, 26)));
             let _ = writeln!(s, "0.35 0.40 0.48 rg BT /F1 9 Tf {:.1} {:.1} Td (Nominal Voltage: {:.2} kV   |   {}) Tj ET", lx + 14.0, ly + lh - 96.0, b.nominal_kv, pdf_escape(&project.name));
 
-            // Incident Energy highlight box
+            // Incident Energy highlight box (NFPA 70E single-basis: no PPE category duplicated here)
             let _ = writeln!(s, "0.96 0.97 0.99 rg 0.80 0.84 0.90 RG 1 w {:.1} {:.1} {:.1} 64 re B", lx + 14.0, ly + lh - 174.0, lw - 28.0);
             let _ = writeln!(s, "0.35 0.40 0.48 rg BT /F3 8 Tf {:.1} {:.1} Td (INCIDENT ENERGY AT {:.0} mm) Tj ET", lx + 24.0, ly + lh - 126.0, b.working_distance_mm);
             let _ = writeln!(s, "{hdr_rgb} rg BT /F3 26 Tf {:.1} {:.1} Td ({:.2} cal/cm2) Tj ET", lx + 24.0, ly + lh - 160.0, b.incident_energy_cal_cm2);
 
-            // Details list
+            // Details list (single-basis incident energy method + user clearing time)
             let mut dy = ly + lh - 198.0;
             let details = [
                 format!("Arc Flash Boundary:   {:.0} mm ({:.2} m)", b.arc_flash_boundary_mm, b.arc_flash_boundary_mm / 1000.0),
-                format!("Arcing Current Iarc:  {:.2} kA (Ibf: {:.2} kA)", b.i_arc_ka, b.i_bf_ka),
-                format!("Arcing Time t_arc:    {:.3} s", b.arcing_time_s),
+                format!("Arcing Current Iarc:  {:.2} kA (min {:.2} kA)", b.i_arc_ka, b.i_arc_min_ka),
+                format!("Bolted Fault Ibf:     {:.2} kA", b.i_bf_ka),
+                format!("Clearing Time t_arc:  {:.3} s (user input)", b.arcing_time_s),
                 format!("Electrode Config:     {:?}", b.electrode_config),
-                format!("PPE Category:         {}", b.ppe_category),
             ];
             for line in details {
                 let _ = writeln!(s, "0.12 0.16 0.22 rg BT /F2 8.2 Tf {:.1} {dy:.1} Td ({}) Tj ET", lx + 14.0, pdf_escape(&line));
                 dy -= 20.0;
             }
-            // Footer
-            let _ = writeln!(s, "0.42 0.48 0.56 rg BT /F1 7.2 Tf {:.1} {:.1} Td (IEEE 1584-2018 / NFPA 70E  |  Date: {ts_str}  |  RustyPSA) Tj ET", lx + 14.0, ly + 14.0);
+            // Engineer review stamp + standard footer
+            let rev_label = if reviewer.trim().is_empty() { "UNREVIEWED DRAFT" } else { reviewer.trim() };
+            let _ = writeln!(s, "0.18 0.35 0.22 rg BT /F3 6.8 Tf {:.1} {:.1} Td (Reviewed by: {}) Tj ET", lx + 14.0, ly + 26.0, pdf_escape(&trunc(rev_label, 38)));
+            let _ = writeln!(s, "0.42 0.48 0.56 rg BT /F1 7.0 Tf {:.1} {:.1} Td (IEEE 1584-2018 / NFPA 70E 130.5(H)  |  {ts_str}  |  RustyPSA) Tj ET", lx + 14.0, ly + 13.0);
         }
         page_streams.push(s);
     }

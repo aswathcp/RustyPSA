@@ -85,10 +85,8 @@ pub fn draw_toolbar(app: &mut RustyPsaApp, ui: &mut Ui) {
         ui.menu_button("Reports", |ui| {
             if ui.button("Export Excel Report (.xlsx)...").clicked() { app.export_excel_dialog(ui.ctx()); ui.close_menu(); }
             if ui.button("Export Modern PDF Report (.pdf)...").clicked() { app.export_pdf_dialog(ui.ctx()); ui.close_menu(); }
-            if ui.add_enabled(false, egui::Button::new("Export Arc Flash Labels (.pdf)... [DISABLED]"))
-                .on_disabled_hover_text("Disabled until full IEEE 1584-2018 validation is complete. Do NOT use unvalidated arc flash labels on real equipment.")
-                .clicked()
-            {
+            if ui.button("Export Arc Flash Labels (.pdf)...").on_hover_text("Requires manual engineer review & sign-off before exporting NFPA 70E single-basis labels.").clicked() {
+                app.af_label_review_open = true;
                 ui.close_menu();
             }
             if ui.button("Export Bus Table (.csv)...").clicked() { app.export_csv_dialog(ui.ctx()); ui.close_menu(); }
@@ -169,12 +167,14 @@ pub fn draw_toolbar(app: &mut RustyPsaApp, ui: &mut Ui) {
                 if ui.selectable_value(&mut app.project.settings.load_flow_method, LoadFlowMethod::GaussSeidel, LoadFlowMethod::GaussSeidel.label()).changed() { app.run_all_analyses(); }
             });
 
-        let run_btn = egui::Button::new(RichText::new("Run All").strong().color(p.accent_text)).fill(p.accent).small();
-        if ui.add(run_btn).on_hover_text("Run all analysis engines").clicked() {
-            app.trigger_sim_animation(ui.ctx());
-            app.run_all_analyses();
+        let run_btn = egui::Button::new(RichText::new(if app.running_analyses { "Running..." } else { "Run All" }).strong().color(p.accent_text)).fill(p.accent).small();
+        if ui.add_enabled(!app.running_analyses, run_btn).on_hover_text("Run all analysis engines asynchronously in background").clicked() {
+            app.start_analyses_async(ui.ctx());
         }
-        if app.results_stale {
+        if app.running_analyses {
+            ui.spinner();
+            ui.ctx().request_repaint();
+        } else if app.results_stale {
             ui.label(RichText::new("Out of date").small().strong().color(p.warn));
         }
         if ui.small_button("Params").on_hover_text("Configure study parameters").clicked() { app.params_dialog_open = true; }

@@ -575,20 +575,23 @@ impl SldCanvas {
                 painter.rect_filled(Rect::from_center_size(mid, Vec2::new(14.0 * self.zoom, 7.0 * self.zoom)), 2.0_f32, palette.accent);
             }
 
-            let label = if self.overlay == OverlayMode::LoadFlow {
-                if let Some(bfr) = bf {
-                    format!("{}  {:.1} MW ({:.0}%)", br.name, bfr.p_from_mw.abs(), bfr.loading_pct)
+            // Hide detailed branch label pills when zoomed far out to prevent clutter/overlap
+            if self.zoom >= 0.45 || is_sel {
+                let label = if self.overlay == OverlayMode::LoadFlow {
+                    if let Some(bfr) = bf {
+                        format!("{}  {:.1} MW ({:.0}%)", br.name, bfr.p_from_mw.abs(), bfr.loading_pct)
+                    } else {
+                        br.name.clone()
+                    }
                 } else {
                     br.name.clone()
-                }
-            } else {
-                br.name.clone()
-            };
-            let pill_pos = mid + Vec2::new(0.0, -18.0 * self.zoom);
-            let pill_rect = Rect::from_center_size(pill_pos, Vec2::new((label.len() as f32 * 5.8 + 12.0).max(52.0), 18.0));
-            painter.rect_filled(pill_rect, 4.0_f32, Color32::from_rgba_unmultiplied(palette.bg_panel.r(), palette.bg_panel.g(), palette.bg_panel.b(), 220));
-            painter.rect_stroke(pill_rect, 4.0_f32, Stroke::new(1.0_f32, if is_sel { palette.accent } else { palette.border }), egui::StrokeKind::Inside);
-            painter.text(pill_pos, Align2::CENTER_CENTER, label, FontId::monospace(9.5), palette.text);
+                };
+                let pill_pos = mid + Vec2::new(0.0, -18.0 * self.zoom);
+                let pill_rect = Rect::from_center_size(pill_pos, Vec2::new((label.len() as f32 * 5.8 + 12.0).max(52.0), 18.0));
+                painter.rect_filled(pill_rect, 4.0_f32, Color32::from_rgba_unmultiplied(palette.bg_panel.r(), palette.bg_panel.g(), palette.bg_panel.b(), 220));
+                painter.rect_stroke(pill_rect, 4.0_f32, Stroke::new(1.0_f32, if is_sel { palette.accent } else { palette.border }), egui::StrokeKind::Inside);
+                painter.text(pill_pos, Align2::CENTER_CENTER, label, FontId::monospace(9.5), palette.text);
+            }
         }
 
         // Draw Generators, Utility Grids, Solar PV, and BESS with distinct IEEE symbols

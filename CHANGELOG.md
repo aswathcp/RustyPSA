@@ -6,6 +6,31 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [1.4.0] - 2026-12-22
+
+### Added (Phases 4 & 5 Complete)
+- **Engineer Review & Sign-Off Gate for Arc Flash Labels** (`Reports -> Export Arc Flash Labels (.pdf)...`)
+  - Shows in-scope (`0.208–15 kV AC`) vs skipped (`>15 kV / DC / OOB`) bus counts.
+  - Requires manual **Reviewer Name / PE License #** and verification confirmation checkbox before enabling export.
+  - Generates **NFPA 70E 130.5(H) single-basis labels** (prints **Incident Energy** only, never both Incident Energy and PPE category, with user clearing time `t_arc` and reviewer stamp).
+- **Async Background Solver Worker** — `start_analyses_async` runs the full analysis suite off the UI thread with a live toolbar spinner so the app stays responsive.
+- **Grouped Left-Hand Studies Navigator** — studies grouped under *Power Flow*, *Faults & Protection*, *Safety*, *Dynamics & PQ*, and *Design* with live status badges (`PASS`, `FAIL`, `OUT`, `N/R`, `1584`, `RUN`).
+- **Zoom-Aware SLD Labels** — hides detailed branch flow pills when `zoom < 0.45` (unless selected) to eliminate clutter.
+- **One-Click `Copy TSV for Excel`** on the Load List tab.
+- **Sparse-Aware NR Load Flow** — nonzero adjacency lists in mismatch evaluation + zero-row skipping in Gaussian elimination (`100-bus` convergence benchmark test passing `< 250 ms`).
+- **Network-Coupled Transient Stability** — derives `P_max_pre` / `P_max_post` directly from positive-sequence Thevenin `X_th` (islanded networks lose synchronism).
+- **True `Y(h)` Harmonic Frequency Scan** — builds and inverts `Y(h)` per harmonic order (`R*sqrt(h) + j*h*X`, shunt `j*h*B` captures capacitor resonance).
+- **Real AC-LF WLS State Estimation Residuals** — derived from converged AC load-flow bus voltages.
+- **Separate IEC 60364-5-52 Cable Ampacity Tables** — distinct lookup tables per installation method (`TrayFreeAir`, `ConduitInWall`, `DirectBuried`, `UndergroundDuct`).
+- **Topology-Based TCC Relay Coordination** — pairs relays connected by actual in-service branches (upstream higher-kV vs downstream lower-kV).
+- **Constrained Merit-Order OPF** — cheapest-first dispatch within `[0, 0.92 * S_rated]` verified with full AC load flow.
+- **User-Entered Reliability Parameters** — `ReliabilityParams` (`failure_rate_per_branch_yr`, `mean_repair_time_hr`) directly drive `SAIFI`, `SAIDI`, `CAIDI`, `ASAI`, and `EENS`.
+
+### Fixed
+- Resolved remaining `clippy::too_many_arguments` warnings on `Branch` constructors (`0` compiler warnings workspace-wide).
+
+---
+
 ## [1.3.0] - 2026-12-22
 
 ### Added (Phase 3 & Phase 4)

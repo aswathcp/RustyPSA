@@ -326,6 +326,18 @@ fn solve_nr(
         return Ok((true, 0, 0.0));
     }
 
+    // Build sparse nonzero adjacency lists once so mismatch evaluations skip zero Y-bus entries
+    let adj: Vec<Vec<(usize, Complex64)>> = (0..n)
+        .map(|i| {
+            (0..n)
+                .filter_map(|j| {
+                    let y = ybus[i * n + j];
+                    if y.norm() > 1e-14 { Some((j, y)) } else { None }
+                })
+                .collect()
+        })
+        .collect();
+
     let mut last_mis = f64::MAX;
     for iter in 1..=max_iter {
         let mut p_calc = vec![0.0; n];
@@ -333,8 +345,7 @@ fn solve_nr(
         for i in 0..n {
             let mut ps = 0.0;
             let mut qs = 0.0;
-            for j in 0..n {
-                let y = ybus[i * n + j];
+            for &(j, y) in &adj[i] {
                 let dth = th[i] - th[j];
                 ps += v[j] * (y.re * dth.cos() + y.im * dth.sin());
                 qs += v[j] * (y.re * dth.sin() - y.im * dth.cos());

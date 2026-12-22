@@ -57,6 +57,81 @@ pub fn draw_sidebar(app: &mut RustyPsaApp, ui: &mut Ui) {
     ui.add_space(4.0);
 
     egui::ScrollArea::vertical().show(ui, |ui| {
+        // Grouped Studies Navigator (Phase 4 layout) with live status badges
+        egui::CollapsingHeader::new(RichText::new("STUDIES").strong().color(p.accent))
+            .default_open(true)
+            .show(ui, |ui| {
+                use crate::app::ResultTab;
+                let stale = app.results_stale;
+                let badge = |present: bool, pass: bool| -> (&'static str, Color32) {
+                    if !present {
+                        ("N/R", p.text_muted)
+                    } else if stale {
+                        ("OUT", p.warn)
+                    } else if pass {
+                        ("PASS", p.ok)
+                    } else {
+                        ("FAIL", p.danger)
+                    }
+                };
+
+                let lf_b = badge(app.lf_result.is_some(), app.lf_result.as_ref().map(|r| r.converged).unwrap_or(false));
+                let sc_b = badge(app.sc_result.is_some(), app.sc_result.as_ref().map(|s| s.buses.iter().all(|b| b.duty_pass)).unwrap_or(false));
+                let af_b = if app.af_result.is_some() { if stale { ("OUT", p.warn) } else { ("1584", p.accent) } } else { ("N/R", p.text_muted) };
+                let harm_b = badge(app.harm_result.is_some(), app.harm_result.as_ref().map(|h| h.buses.iter().all(|b| b.compliant)).unwrap_or(false));
+                let gnd_b = badge(app.gnd_result.is_some(), app.gnd_result.as_ref().map(|g| g.overall_safe).unwrap_or(false));
+                let cont_b = badge(app.cont_result.is_some(), app.cont_result.as_ref().map(|c| c.items.iter().all(|i| i.severity == "SECURE")).unwrap_or(false));
+                let stab_b = badge(app.stab_result.is_some(), app.stab_result.as_ref().map(|s| s.stable).unwrap_or(false));
+                let cs_b = badge(app.cs_result.is_some(), app.cs_result.as_ref().map(|c| c.cables.iter().all(|x| x.overall_pass)).unwrap_or(false));
+                let ms_b = badge(app.ms_result.is_some(), app.ms_result.as_ref().map(|m| m.motors.iter().all(|x| x.pass_dip_limit)).unwrap_or(false));
+
+                let groups: &[(&str, &[(ResultTab, &str, (&str, Color32))])] = &[
+                    ("Power Flow", &[
+                        (ResultTab::LoadFlow, "Load Flow", lf_b),
+                        (ResultTab::Contingency, "N-1 Security", cont_b),
+                        (ResultTab::TimeSeries, "Time Series (24h)", if app.ts_result.is_some() { ("RUN", p.accent) } else { ("N/R", p.text_muted) }),
+                    ]),
+                    ("Faults & Protection", &[
+                        (ResultTab::ShortCircuit, "Short Circuit", sc_b),
+                        (ResultTab::Tcc, "TCC / Relay", if app.tcc_result.is_some() { ("RUN", p.accent) } else { ("N/R", p.text_muted) }),
+                    ]),
+                    ("Safety", &[
+                        (ResultTab::ArcFlash, "Arc Flash (1584)", af_b),
+                        (ResultTab::Grounding, "Grounding (80)", gnd_b),
+                    ]),
+                    ("Dynamics & PQ", &[
+                        (ResultTab::Harmonics, "Harmonics (519)", harm_b),
+                        (ResultTab::MotorStarting, "Motor Starting", ms_b),
+                        (ResultTab::Stability, "Transient Stab.", stab_b),
+                    ]),
+                    ("Design", &[
+                        (ResultTab::CableSizing, "Cable Sizing", cs_b),
+                        (ResultTab::LoadList, "Load List", ("OK", p.text_muted)),
+                    ]),
+                ];
+
+                for (grp_name, items) in groups {
+                    ui.label(RichText::new(*grp_name).size(9.5).strong().color(p.text_muted));
+                    for &(tab, label, (st_txt, st_col)) in *items {
+                        let active = app.active_tab == tab;
+                        ui.horizontal(|ui| {
+                            let btn = egui::Button::new(
+                                RichText::new(label).small().color(if active { p.accent_text } else { p.text }),
+                            )
+                            .fill(if active { p.accent } else { Color32::TRANSPARENT })
+                            .min_size(Vec2::new(115.0, 18.0));
+                            if ui.add(btn).clicked() {
+                                app.active_tab = tab;
+                            }
+                            ui.label(RichText::new(st_txt).size(9.0).strong().color(st_col));
+                        });
+                    }
+                    ui.add_space(2.0);
+                }
+            });
+
+        ui.separator();
+
         egui::CollapsingHeader::new(format!("Buses ({})", app.project.buses.len())).default_open(true).show(ui, |ui| {
             for b in &app.project.buses {
                 let sel = app.selection == Selection::Bus(b.id);

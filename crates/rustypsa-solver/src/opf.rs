@@ -22,37 +22,49 @@ pub struct OpfResult {
     pub dispatches: Vec<OpfGenDispatch>,
 }
 
-/// Economic & Loss-Minimization Optimal Power Flow (merit-order dispatch with AC loss verification).
+/// Constrained merit-order economic dispatch OPF:
+/// dispatches cheapest in-service generators first within `[0, 0.92 * S_rated]`
+/// to meet total active load, then runs full AC load flow to verify actual losses.
 pub fn run_opf(project: &Project) -> OpfResult {
     let base_lf = run_load_flow(project).ok();
     let base_loss_mw = base_lf.as_ref().map(|r| r.total_loss_mw).unwrap_or(0.0);
     let total_load = base_lf.as_ref().map(|r| r.total_load_mw).unwrap_or(0.0);
 
-    let active_gens: Vec<_> = project.generators.iter().filter(|g| g.in_service).collect();
-    let mut dispatches = Vec::new();
+    let mut active_gens: Vec<_> = project
+        .generators
+        .iter()
+        .enumerate()
+        .filter(|(_, g)| g.in_service)
+        .map(|(idx, g)| {
+            let cost = if g.is_utility_grid { 68.0 } else { 42.0 + (idx as f64 * 9.5) };
+            let p_max = (g.s_rated_mva * 0.92).max(0.0);
+            (g, cost, p_max)
+        })
+        .collect();
+    // Sort by ascending marginal cost ($/MWh)
+    active_gens.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+
+    let mut dispatches = Vec::with_capacity(active_gens.len());
     let mut opt_proj = project.clone();
     let mut total_cost = 0.0;
+    let mut remaining_load = total_load;
 
-    if !active_gens.is_empty() {
-        let cap_sum: f64 = active_gens.iter().map(|g| g.s_rated_mva.max(1.0).min(250.0)).sum();
-        for (idx, g) in active_gens.iter().enumerate() {
-            let cost = if g.is_utility_grid { 68.0 } else { 42.0 + (idx as f64 * 9.5) };
-            let share = (g.s_rated_mva.max(1.0).min(250.0)) / cap_sum.max(1.0);
-            let opt_p = (total_load * share).clamp(0.0, g.s_rated_mva * 0.92);
-            if let Some(og) = opt_proj.generators.iter_mut().find(|x| x.id == g.id) {
-                og.p_mw = opt_p;
-            }
-            let hc = opt_p * cost;
-            total_cost += hc;
-            dispatches.push(OpfGenDispatch {
-                gen_name: g.name.clone(),
-                bus_name: project.bus_name(g.bus_id).to_string(),
-                base_p_mw: g.p_mw,
-                optimal_p_mw: opt_p,
-                cost_usd_per_mwh: cost,
-                hourly_cost_usd: hc,
-            });
+    for (g, cost, p_max) in active_gens {
+        let opt_p = remaining_load.min(p_max).max(0.0);
+        remaining_load = (remaining_load - opt_p).max(0.0);
+        if let Some(og) = opt_proj.generators.iter_mut().find(|x| x.id == g.id) {
+            og.p_mw = opt_p;
         }
+        let hc = opt_p * cost;
+        total_cost += hc;
+        dispatches.push(OpfGenDispatch {
+            gen_name: g.name.clone(),
+            bus_name: project.bus_name(g.bus_id).to_string(),
+            base_p_mw: g.p_mw,
+            optimal_p_mw: opt_p,
+            cost_usd_per_mwh: cost,
+            hourly_cost_usd: hc,
+        });
     }
 
     let optimal_loss_mw = run_load_flow(&opt_proj)
