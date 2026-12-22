@@ -208,3 +208,43 @@ fn industrial_plant_full_suite() {
     let new_bus_id = fixed.add_bus("Extra Bus", 11.0, rustypsa_core::BusType::PQ, 0.0, 0.0);
     assert_eq!(fixed.buses.iter().filter(|b| b.id == new_bus_id).count(), 1);
 }
+
+#[test]
+fn phase2_regression_tests() {
+    // 1. Generator Qmin/Qmax reactive limits must be enforced (PV -> PQ switching)
+    let mut p = preset_ieee_5_bus();
+    if let Some(g2) = p.generators.iter_mut().find(|g| g.name == "G2 Unit") {
+        g2.q_min_mvar = -0.1;
+        g2.q_max_mvar = 0.1;
+    }
+    let lf = run_load_flow(&p).expect("LF with tight Q limits");
+    assert!(lf.converged);
+    let g2_bus = lf.buses.iter().find(|b| b.bus_name.contains("Bus 2")).unwrap();
+    assert!(
+        g2_bus.q_gen_mvar.abs() <= 0.15,
+        "Expected Bus 2 Q_gen clamped to ~0.1 Mvar, got {}",
+        g2_bus.q_gen_mvar
+    );
+
+    // 2. OpenDSS continuation lines (~) and LineCode support
+    let dss = r#"
+        Clear
+        Set DefaultBaseFrequency=50
+        New LineCode.MyCab r1=0.45 x1=0.12 normamps=350
+        New Circuit.Test basekv=11 pu=1.0 mvasc3=500 bus1=Src
+        New Line.L1 bus1=Src bus2=Sub linecode=MyCab length=1.5
+        New Load.LdBig bus1=Sub kv=11
+        ~ kW=5000 pf=0.9
+    "#;
+    let dp = import_opendss(dss, "Phase2 DSS").expect("DSS with LineCode + continuation");
+    assert_eq!(dp.loads.len(), 1);
+    assert!((dp.loads[0].p_mw - 5.0).abs() < 1e-4, "5 MW continuation load misread as {} MW", dp.loads[0].p_mw);
+    // Z_base = 11^2 / 100 = 1.21 ohm; R_pu = (0.45 * 1.5) / 1.21 = 0.55785
+    assert!((dp.branches[0].r_pu - 0.55785).abs() < 0.01);
+
+    // 3. Equipment library physical unit conversion (ohm/km -> pu on target kV)
+    let cable = &rustypsa_core::CABLE_LIBRARY[4]; // Cu XLPE 3x240 mm2
+    let r_11kv = cable.r_pu(1.0, 11.0, 100.0);
+    let r_04kv = cable.r_pu(1.0, 0.4, 100.0);
+    assert!(r_04kv > r_11kv * 700.0, "0.4 kV pu resistance must scale by (11/0.4)^2 = 756.25x");
+}

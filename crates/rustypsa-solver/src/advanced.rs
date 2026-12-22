@@ -86,8 +86,8 @@ pub fn run_advanced(project: &Project, lf: Option<&LoadFlowResult>) -> AdvancedR
 
     for _ in 0..mc_trials {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        let u = ((seed >> 33) as f64) / (u32::MAX as f64); // 0..1
-        let scale = 0.85 + u * 0.30; // +-15% stochastic load variation
+        let u = ((seed >> 32) as f64) / (u32::MAX as f64); // full 0.0..=1.0 range
+        let scale = 0.85 + u * 0.30; // +-15% stochastic load variation (0.85..=1.15)
         let mut p = project.clone();
         for l in &mut p.loads {
             l.p_mw *= scale;

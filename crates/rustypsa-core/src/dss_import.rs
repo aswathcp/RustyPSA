@@ -18,6 +18,7 @@ pub fn import_opendss(dss_text: &str, project_name: &str) -> Result<Project, Str
     p.settings.base_mva = 100.0;
 
     let mut bus_map: HashMap<String, ElementId> = HashMap::new();
+    let mut linecodes: HashMap<String, (f64, f64, f64)> = HashMap::new(); // (r1, x1, normamps)
 
     let ensure_bus = |p: &mut Project, bus_map: &mut HashMap<String, ElementId>, raw: &str, kv: f64, bt: BusType| -> ElementId {
         // Strip OpenDSS phase suffix like ".1.2.3"
@@ -40,9 +41,10 @@ pub fn import_opendss(dss_text: &str, project_name: &str) -> Result<Project, Str
         id
     };
 
+    // Fold OpenDSS continuation lines ('~ ...') onto the preceding logical statement
+    let mut statements: Vec<String> = Vec::new();
     for raw_line in dss_text.lines() {
-        // Strip OpenDSS comments ('!' or '//')
-        let line = raw_line
+        let stripped = raw_line
             .split('!')
             .next()
             .unwrap_or("")
@@ -50,9 +52,20 @@ pub fn import_opendss(dss_text: &str, project_name: &str) -> Result<Project, Str
             .next()
             .unwrap_or("")
             .trim();
-        if line.is_empty() {
+        if stripped.is_empty() {
             continue;
         }
+        if let Some(rest) = stripped.strip_prefix('~') {
+            if let Some(last) = statements.last_mut() {
+                last.push(' ');
+                last.push_str(rest.trim());
+                continue;
+            }
+        }
+        statements.push(stripped.to_string());
+    }
+
+    for line in &statements {
         let lower = line.to_lowercase();
         if lower.starts_with("clear") || lower.starts_with("solve") || lower.starts_with("show") {
             continue;
@@ -67,6 +80,15 @@ pub fn import_opendss(dss_text: &str, project_name: &str) -> Result<Project, Str
                     p.settings.standard = Standard::IEC;
                 }
             }
+            continue;
+        }
+
+        if lower.starts_with("new linecode.") {
+            let name = extract_obj_name(line, "linecode.").to_lowercase();
+            let r1 = get_f64(&kv_pairs, "r1").unwrap_or(0.05);
+            let x1 = get_f64(&kv_pairs, "x1").unwrap_or(0.15);
+            let normamps = get_f64(&kv_pairs, "normamps").unwrap_or(400.0);
+            linecodes.insert(name, (r1, x1, normamps));
             continue;
         }
 
@@ -87,9 +109,19 @@ pub fn import_opendss(dss_text: &str, project_name: &str) -> Result<Project, Str
             let Some(b1_raw) = kv_pairs.get("bus1") else { continue };
             let Some(b2_raw) = kv_pairs.get("bus2") else { continue };
             let len_km = get_f64(&kv_pairs, "length").unwrap_or(1.0).max(0.01);
-            let r1_ohm_per_unit = get_f64(&kv_pairs, "r1").unwrap_or(0.05);
-            let x1_ohm_per_unit = get_f64(&kv_pairs, "x1").unwrap_or(0.15);
-            let normamps = get_f64(&kv_pairs, "normamps").unwrap_or(400.0);
+            let lc_defaults = kv_pairs
+                .get("linecode")
+                .and_then(|lc| linecodes.get(&lc.to_lowercase()))
+                .copied();
+            let r1_ohm_per_unit = get_f64(&kv_pairs, "r1")
+                .or_else(|| lc_defaults.map(|d| d.0))
+                .unwrap_or(0.05);
+            let x1_ohm_per_unit = get_f64(&kv_pairs, "x1")
+                .or_else(|| lc_defaults.map(|d| d.1))
+                .unwrap_or(0.15);
+            let normamps = get_f64(&kv_pairs, "normamps")
+                .or_else(|| lc_defaults.map(|d| d.2))
+                .unwrap_or(400.0);
 
             let f_id = ensure_bus(&mut p, &mut bus_map, b1_raw, 0.0, BusType::PQ);
             let f_kv = p.find_bus(f_id).map(|b| b.nominal_kv).unwrap_or(11.0);

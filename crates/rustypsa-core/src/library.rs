@@ -6,19 +6,32 @@ pub struct CableCatalogEntry {
     pub insulation: InsulationType,
     pub size_mm2: f64,
     pub ampacity_a: f64,
-    pub r_pu_per_km_11kv: f64,
-    pub x_pu_per_km_11kv: f64,
+    /// Physical AC resistance in Ohm/km (convert via Z_base = kV^2 / base_MVA).
+    pub r_ohm_per_km: f64,
+    /// Physical inductive reactance in Ohm/km.
+    pub x_ohm_per_km: f64,
+}
+
+impl CableCatalogEntry {
+    pub fn r_pu(&self, length_km: f64, nominal_kv: f64, base_mva: f64) -> f64 {
+        let z_base = (nominal_kv.max(0.05) * nominal_kv.max(0.05)) / base_mva.max(0.1);
+        (self.r_ohm_per_km * length_km.max(0.001)) / z_base
+    }
+    pub fn x_pu(&self, length_km: f64, nominal_kv: f64, base_mva: f64) -> f64 {
+        let z_base = (nominal_kv.max(0.05) * nominal_kv.max(0.05)) / base_mva.max(0.1);
+        (self.x_ohm_per_km * length_km.max(0.001)) / z_base
+    }
 }
 
 pub const CABLE_LIBRARY: &[CableCatalogEntry] = &[
-    CableCatalogEntry { name: "Cu XLPE 3x35 mm2", material: ConductorMaterial::Copper, insulation: InsulationType::XLPE, size_mm2: 35.0, ampacity_a: 158.0, r_pu_per_km_11kv: 0.43, x_pu_per_km_11kv: 0.088 },
-    CableCatalogEntry { name: "Cu XLPE 3x70 mm2", material: ConductorMaterial::Copper, insulation: InsulationType::XLPE, size_mm2: 70.0, ampacity_a: 246.0, r_pu_per_km_11kv: 0.22, x_pu_per_km_11kv: 0.082 },
-    CableCatalogEntry { name: "Cu XLPE 3x120 mm2", material: ConductorMaterial::Copper, insulation: InsulationType::XLPE, size_mm2: 120.0, ampacity_a: 346.0, r_pu_per_km_11kv: 0.13, x_pu_per_km_11kv: 0.078 },
-    CableCatalogEntry { name: "Cu XLPE 3x185 mm2", material: ConductorMaterial::Copper, insulation: InsulationType::XLPE, size_mm2: 185.0, ampacity_a: 456.0, r_pu_per_km_11kv: 0.085, x_pu_per_km_11kv: 0.075 },
-    CableCatalogEntry { name: "Cu XLPE 3x240 mm2", material: ConductorMaterial::Copper, insulation: InsulationType::XLPE, size_mm2: 240.0, ampacity_a: 538.0, r_pu_per_km_11kv: 0.066, x_pu_per_km_11kv: 0.072 },
-    CableCatalogEntry { name: "Cu XLPE 3x300 mm2", material: ConductorMaterial::Copper, insulation: InsulationType::XLPE, size_mm2: 300.0, ampacity_a: 621.0, r_pu_per_km_11kv: 0.053, x_pu_per_km_11kv: 0.070 },
-    CableCatalogEntry { name: "Al XLPE 3x185 mm2", material: ConductorMaterial::Aluminum, insulation: InsulationType::XLPE, size_mm2: 185.0, ampacity_a: 356.0, r_pu_per_km_11kv: 0.140, x_pu_per_km_11kv: 0.076 },
-    CableCatalogEntry { name: "Al XLPE 3x240 mm2", material: ConductorMaterial::Aluminum, insulation: InsulationType::XLPE, size_mm2: 240.0, ampacity_a: 420.0, r_pu_per_km_11kv: 0.108, x_pu_per_km_11kv: 0.073 },
+    CableCatalogEntry { name: "Cu XLPE 3x35 mm2", material: ConductorMaterial::Copper, insulation: InsulationType::XLPE, size_mm2: 35.0, ampacity_a: 158.0, r_ohm_per_km: 0.524, x_ohm_per_km: 0.088 },
+    CableCatalogEntry { name: "Cu XLPE 3x70 mm2", material: ConductorMaterial::Copper, insulation: InsulationType::XLPE, size_mm2: 70.0, ampacity_a: 246.0, r_ohm_per_km: 0.268, x_ohm_per_km: 0.082 },
+    CableCatalogEntry { name: "Cu XLPE 3x120 mm2", material: ConductorMaterial::Copper, insulation: InsulationType::XLPE, size_mm2: 120.0, ampacity_a: 346.0, r_ohm_per_km: 0.153, x_ohm_per_km: 0.078 },
+    CableCatalogEntry { name: "Cu XLPE 3x185 mm2", material: ConductorMaterial::Copper, insulation: InsulationType::XLPE, size_mm2: 185.0, ampacity_a: 456.0, r_ohm_per_km: 0.099, x_ohm_per_km: 0.075 },
+    CableCatalogEntry { name: "Cu XLPE 3x240 mm2", material: ConductorMaterial::Copper, insulation: InsulationType::XLPE, size_mm2: 240.0, ampacity_a: 538.0, r_ohm_per_km: 0.075, x_ohm_per_km: 0.072 },
+    CableCatalogEntry { name: "Cu XLPE 3x300 mm2", material: ConductorMaterial::Copper, insulation: InsulationType::XLPE, size_mm2: 300.0, ampacity_a: 621.0, r_ohm_per_km: 0.060, x_ohm_per_km: 0.070 },
+    CableCatalogEntry { name: "Al XLPE 3x185 mm2", material: ConductorMaterial::Aluminum, insulation: InsulationType::XLPE, size_mm2: 185.0, ampacity_a: 356.0, r_ohm_per_km: 0.164, x_ohm_per_km: 0.076 },
+    CableCatalogEntry { name: "Al XLPE 3x240 mm2", material: ConductorMaterial::Aluminum, insulation: InsulationType::XLPE, size_mm2: 240.0, ampacity_a: 420.0, r_ohm_per_km: 0.125, x_ohm_per_km: 0.073 },
 ];
 
 pub struct TransformerCatalogEntry {
@@ -29,12 +42,18 @@ pub struct TransformerCatalogEntry {
 }
 
 impl TransformerCatalogEntry {
-    pub fn r_pu_on_100mva(&self) -> f64 {
-        let z = (self.z_pct / 100.0) * (100.0 / self.mva.max(0.1));
+    pub fn r_pu_on_base(&self, base_mva: f64) -> f64 {
+        let z = (self.z_pct / 100.0) * (base_mva.max(0.1) / self.mva.max(0.1));
         z / (1.0 + self.x_over_r * self.x_over_r).sqrt()
     }
+    pub fn x_pu_on_base(&self, base_mva: f64) -> f64 {
+        self.r_pu_on_base(base_mva) * self.x_over_r
+    }
+    pub fn r_pu_on_100mva(&self) -> f64 {
+        self.r_pu_on_base(100.0)
+    }
     pub fn x_pu_on_100mva(&self) -> f64 {
-        self.r_pu_on_100mva() * self.x_over_r
+        self.x_pu_on_base(100.0)
     }
 }
 

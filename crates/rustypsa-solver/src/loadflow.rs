@@ -88,6 +88,9 @@ pub fn run_load_flow(project: &Project) -> Result<LoadFlowResult, SolverError> {
 
     let mut p_gen_sched = vec![0.0; n];
     let mut q_gen_sched = vec![0.0; n];
+    let mut q_min_bus = vec![0.0; n];
+    let mut q_max_bus = vec![0.0; n];
+    let mut has_q_lim = vec![false; n];
     let mut p_load = vec![0.0; n];
     let mut q_load = vec![0.0; n];
     let mut v_mag: Vec<f64> = project.buses.iter().map(|b| b.v_set_pu.max(0.5)).collect();
@@ -100,6 +103,11 @@ pub fn run_load_flow(project: &Project) -> Result<LoadFlowResult, SolverError> {
         let i = index.idx(g.bus_id)?;
         p_gen_sched[i] += g.p_mw;
         q_gen_sched[i] += g.q_mvar;
+        if !g.is_utility_grid {
+            q_min_bus[i] += g.q_min_mvar;
+            q_max_bus[i] += g.q_max_mvar;
+            has_q_lim[i] = true;
+        }
         if bus_types[i] == BusType::Slack || bus_types[i] == BusType::PV {
             v_mag[i] = g.v_set_pu.max(0.5);
         }
@@ -122,15 +130,55 @@ pub fn run_load_flow(project: &Project) -> Result<LoadFlowResult, SolverError> {
     }
 
     let p_spec: Vec<f64> = (0..n).map(|i| (p_gen_sched[i] - p_load[i]) / base_mva).collect();
-    let q_spec: Vec<f64> = (0..n).map(|i| (q_gen_sched[i] - q_load[i]) / base_mva).collect();
+    let mut q_spec: Vec<f64> = (0..n).map(|i| (q_gen_sched[i] - q_load[i]) / base_mva).collect();
 
     let tol = project.settings.lf_tolerance.max(1e-10);
     let max_iter = project.settings.lf_max_iter.max(1);
 
-    let (converged, iterations, max_mismatch_pu) = match project.settings.load_flow_method {
-        LoadFlowMethod::NewtonRaphson => solve_nr(&ybus, &bus_types, &p_spec, &q_spec, &mut v_mag, &mut theta, tol, max_iter)?,
-        LoadFlowMethod::GaussSeidel => solve_gs(&ybus, &bus_types, &p_spec, &q_spec, &mut v_mag, &mut theta, tol, max_iter)?,
-    };
+    // Outer loop enforcing generator reactive power limits (PV -> PQ switching)
+    let mut converged = false;
+    let mut iterations = 0_usize;
+    let mut max_mismatch_pu = 0.0_f64;
+    for _q_pass in 0..8 {
+        let (conv, it, mm) = match project.settings.load_flow_method {
+            LoadFlowMethod::NewtonRaphson => solve_nr(&ybus, &bus_types, &p_spec, &q_spec, &mut v_mag, &mut theta, tol, max_iter)?,
+            LoadFlowMethod::GaussSeidel => solve_gs(&ybus, &bus_types, &p_spec, &q_spec, &mut v_mag, &mut theta, tol, max_iter)?,
+        };
+        converged = conv;
+        iterations += it;
+        max_mismatch_pu = mm;
+        if !converged {
+            break;
+        }
+        // Check Q limits on PV buses
+        let v_tmp: Vec<Complex64> = (0..n).map(|i| Complex64::from_polar(v_mag[i], theta[i])).collect();
+        let mut switched = false;
+        for i in 0..n {
+            if bus_types[i] != BusType::PV || !has_q_lim[i] {
+                continue;
+            }
+            if q_max_bus[i] <= q_min_bus[i] {
+                continue;
+            }
+            let mut i_inj = Complex64::new(0.0, 0.0);
+            for j in 0..n {
+                i_inj += ybus[i * n + j] * v_tmp[j];
+            }
+            let q_gen = (v_tmp[i] * i_inj.conj() * base_mva).im + q_load[i];
+            if q_gen > q_max_bus[i] + 1e-4 {
+                bus_types[i] = BusType::PQ;
+                q_spec[i] = (q_max_bus[i] - q_load[i]) / base_mva;
+                switched = true;
+            } else if q_gen < q_min_bus[i] - 1e-4 {
+                bus_types[i] = BusType::PQ;
+                q_spec[i] = (q_min_bus[i] - q_load[i]) / base_mva;
+                switched = true;
+            }
+        }
+        if !switched {
+            break;
+        }
+    }
 
     // Recompute exact complex bus voltages and injections
     let v_c: Vec<Complex64> = (0..n)

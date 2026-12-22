@@ -1034,16 +1034,24 @@ impl eframe::App for RustyPsaApp {
                     ui.label(egui::RichText::new("Cables (IEC 60364)").strong().color(p.accent));
                     for entry in CABLE_LIBRARY {
                         ui.horizontal(|ui| {
-                            ui.label(format!("{}  ({:.0} A)", entry.name, entry.ampacity_a));
+                            ui.label(format!("{}  ({:.0} A, {:.3} ohm/km)", entry.name, entry.ampacity_a, entry.r_ohm_per_km));
                             if let Selection::Branch(bid) = self.selection {
                                 if ui.small_button("Apply").clicked() {
-                                    if let Some(br) = self.project.branches.iter_mut().find(|x| x.id == bid) {
+                                    let base_mva = self.project.settings.base_mva;
+                                    let nom_kv = self.project.branches.iter().find(|x| x.id == bid)
+                                        .and_then(|br| self.project.find_bus(br.from_bus))
+                                        .map(|b| b.nominal_kv)
+                                        .unwrap_or(11.0);
+                                    if self.project.branches.iter().any(|x| x.id == bid) {
+                                        self.undo_stack.push(self.project.clone());
+                                        self.redo_stack.clear();
+                                        let br = self.project.branches.iter_mut().find(|x| x.id == bid).unwrap();
                                         br.kind = rustypsa_core::BranchKind::Cable;
                                         br.cable.material = entry.material;
                                         br.cable.insulation = entry.insulation;
                                         br.cable.cross_section_mm2 = entry.size_mm2;
-                                        br.r_pu = entry.r_pu_per_km_11kv * br.length_km.max(0.1);
-                                        br.x_pu = entry.x_pu_per_km_11kv * br.length_km.max(0.1);
+                                        br.r_pu = entry.r_pu(br.length_km, nom_kv, base_mva);
+                                        br.x_pu = entry.x_pu(br.length_km, nom_kv, base_mva);
                                         applied = true;
                                     }
                                 }
@@ -1057,11 +1065,15 @@ impl eframe::App for RustyPsaApp {
                             ui.label(tx.name);
                             if let Selection::Branch(bid) = self.selection {
                                 if ui.small_button("Apply").clicked() {
-                                    if let Some(br) = self.project.branches.iter_mut().find(|x| x.id == bid) {
+                                    let base_mva = self.project.settings.base_mva;
+                                    if self.project.branches.iter().any(|x| x.id == bid) {
+                                        self.undo_stack.push(self.project.clone());
+                                        self.redo_stack.clear();
+                                        let br = self.project.branches.iter_mut().find(|x| x.id == bid).unwrap();
                                         br.kind = rustypsa_core::BranchKind::Transformer;
                                         br.rating_mva = tx.mva;
-                                        br.r_pu = tx.r_pu_on_100mva();
-                                        br.x_pu = tx.x_pu_on_100mva();
+                                        br.r_pu = tx.r_pu_on_base(base_mva);
+                                        br.x_pu = tx.x_pu_on_base(base_mva);
                                         applied = true;
                                     }
                                 }

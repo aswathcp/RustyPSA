@@ -48,8 +48,6 @@ pub fn run_motor_starting(project: &Project) -> Result<MotorStartingResult, Solv
     let n = index.n;
     let base_mva = project.settings.base_mva.max(1e-6);
 
-    let y1 = build_sequence_ybus(project, &index, Sequence::Positive)?;
-    let z1 = invert_complex(&y1, n)?;
     let sqrt3 = 3.0_f64.sqrt();
 
     let mut items = Vec::new();
@@ -57,6 +55,14 @@ pub fn run_motor_starting(project: &Project) -> Result<MotorStartingResult, Solv
         if !m.in_service {
             continue;
         }
+        // Exclude the starting motor itself from the Thevenin source impedance!
+        let mut p_wo = project.clone();
+        if let Some(mm) = p_wo.motors.iter_mut().find(|x| x.id == m.id) {
+            mm.in_service = false;
+        }
+        let y1 = build_sequence_ybus(&p_wo, &index, Sequence::Positive)?;
+        let z1 = invert_complex(&y1, n)?;
+
         let i = index.idx(m.bus_id)?;
         let bus = &project.buses[i];
         let z_th = z1[i * n + i];
