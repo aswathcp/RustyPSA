@@ -371,56 +371,107 @@ fn solve_nr(
             return Ok((true, iter, max_mis));
         }
 
-        // Assemble Jacobian [J1 J2; J3 J4]
-        let mut jac = vec![0.0; dim * dim];
+        // Use faer sparse LU with partial pivoting for larger grids (dim >= 40),
+        // assembling ONLY nonzero Jacobian entries directly from `adj[i]`!
+        let delta = if dim >= 40 {
+            let mut p_pos = vec![usize::MAX; n];
+            let mut q_pos = vec![usize::MAX; n];
+            for (r, &i) in p_indices.iter().enumerate() { p_pos[i] = r; }
+            for (r, &i) in q_indices.iter().enumerate() { q_pos[i] = r; }
 
-        for (r, &i) in p_indices.iter().enumerate() {
-            for (c, &j) in p_indices.iter().enumerate() {
-                if i == j {
-                    let b_ii = ybus[i * n + i].im;
-                    jac[r * dim + c] = -q_calc[i] - b_ii * v[i] * v[i];
-                } else {
-                    let y = ybus[i * n + j];
+            let mut triplets = Vec::with_capacity(dim * 8);
+            for (r, &i) in p_indices.iter().enumerate() {
+                let b_ii = ybus[i * n + i].im;
+                let g_ii = ybus[i * n + i].re;
+                triplets.push((r, r, -q_calc[i] - b_ii * v[i] * v[i]));
+                if q_pos[i] != usize::MAX {
+                    triplets.push((r, np + q_pos[i], (p_calc[i] / v[i].max(1e-6)) + g_ii * v[i]));
+                }
+                for &(j, y) in &adj[i] {
+                    if j == i { continue; }
                     let dth = th[i] - th[j];
-                    jac[r * dim + c] = v[i] * v[j] * (y.re * dth.sin() - y.im * dth.cos());
+                    let (sd, cd) = dth.sin_cos();
+                    let cp = p_pos[j];
+                    if cp != usize::MAX {
+                        triplets.push((r, cp, v[i] * v[j] * (y.re * sd - y.im * cd)));
+                    }
+                    let cq = q_pos[j];
+                    if cq != usize::MAX {
+                        triplets.push((r, np + cq, v[i] * (y.re * cd + y.im * sd)));
+                    }
                 }
             }
-            for (c, &j) in q_indices.iter().enumerate() {
-                if i == j {
-                    let g_ii = ybus[i * n + i].re;
-                    jac[r * dim + np + c] = (p_calc[i] / v[i].max(1e-6)) + g_ii * v[i];
-                } else {
-                    let y = ybus[i * n + j];
+            for (r, &i) in q_indices.iter().enumerate() {
+                let b_ii = ybus[i * n + i].im;
+                let g_ii = ybus[i * n + i].re;
+                if p_pos[i] != usize::MAX {
+                    triplets.push((np + r, p_pos[i], p_calc[i] - g_ii * v[i] * v[i]));
+                }
+                triplets.push((np + r, np + r, (q_calc[i] / v[i].max(1e-6)) - b_ii * v[i]));
+                for &(j, y) in &adj[i] {
+                    if j == i { continue; }
                     let dth = th[i] - th[j];
-                    jac[r * dim + np + c] = v[i] * (y.re * dth.cos() + y.im * dth.sin());
+                    let (sd, cd) = dth.sin_cos();
+                    let cp = p_pos[j];
+                    if cp != usize::MAX {
+                        triplets.push((np + r, cp, -v[i] * v[j] * (y.re * cd + y.im * sd)));
+                    }
+                    let cq = q_pos[j];
+                    if cq != usize::MAX {
+                        triplets.push((np + r, np + cq, v[i] * (y.re * sd - y.im * cd)));
+                    }
                 }
             }
-        }
-
-        for (r, &i) in q_indices.iter().enumerate() {
-            for (c, &j) in p_indices.iter().enumerate() {
-                if i == j {
-                    let g_ii = ybus[i * n + i].re;
-                    jac[(np + r) * dim + c] = p_calc[i] - g_ii * v[i] * v[i];
-                } else {
-                    let y = ybus[i * n + j];
-                    let dth = th[i] - th[j];
-                    jac[(np + r) * dim + c] = -v[i] * v[j] * (y.re * dth.cos() + y.im * dth.sin());
+            crate::matrix::solve_real_sparse(&triplets, &mismatch, dim)?
+        } else {
+            // Fast dense path for small grids (< 22 buses)
+            let mut jac = vec![0.0; dim * dim];
+            for (r, &i) in p_indices.iter().enumerate() {
+                for (c, &j) in p_indices.iter().enumerate() {
+                    if i == j {
+                        let b_ii = ybus[i * n + i].im;
+                        jac[r * dim + c] = -q_calc[i] - b_ii * v[i] * v[i];
+                    } else {
+                        let y = ybus[i * n + j];
+                        let dth = th[i] - th[j];
+                        jac[r * dim + c] = v[i] * v[j] * (y.re * dth.sin() - y.im * dth.cos());
+                    }
+                }
+                for (c, &j) in q_indices.iter().enumerate() {
+                    if i == j {
+                        let g_ii = ybus[i * n + i].re;
+                        jac[r * dim + np + c] = (p_calc[i] / v[i].max(1e-6)) + g_ii * v[i];
+                    } else {
+                        let y = ybus[i * n + j];
+                        let dth = th[i] - th[j];
+                        jac[r * dim + np + c] = v[i] * (y.re * dth.cos() + y.im * dth.sin());
+                    }
                 }
             }
-            for (c, &j) in q_indices.iter().enumerate() {
-                if i == j {
-                    let b_ii = ybus[i * n + i].im;
-                    jac[(np + r) * dim + np + c] = (q_calc[i] / v[i].max(1e-6)) - b_ii * v[i];
-                } else {
-                    let y = ybus[i * n + j];
-                    let dth = th[i] - th[j];
-                    jac[(np + r) * dim + np + c] = v[i] * (y.re * dth.sin() - y.im * dth.cos());
+            for (r, &i) in q_indices.iter().enumerate() {
+                for (c, &j) in p_indices.iter().enumerate() {
+                    if i == j {
+                        let g_ii = ybus[i * n + i].re;
+                        jac[(np + r) * dim + c] = p_calc[i] - g_ii * v[i] * v[i];
+                    } else {
+                        let y = ybus[i * n + j];
+                        let dth = th[i] - th[j];
+                        jac[(np + r) * dim + c] = -v[i] * v[j] * (y.re * dth.cos() + y.im * dth.sin());
+                    }
+                }
+                for (c, &j) in q_indices.iter().enumerate() {
+                    if i == j {
+                        let b_ii = ybus[i * n + i].im;
+                        jac[(np + r) * dim + np + c] = (q_calc[i] / v[i].max(1e-6)) - b_ii * v[i];
+                    } else {
+                        let y = ybus[i * n + j];
+                        let dth = th[i] - th[j];
+                        jac[(np + r) * dim + np + c] = v[i] * (y.re * dth.sin() - y.im * dth.cos());
+                    }
                 }
             }
-        }
-
-        let delta = solve_real(&jac, &mismatch, dim)?;
+            solve_real(&jac, &mismatch, dim)?
+        };
         for (r, &i) in p_indices.iter().enumerate() {
             th[i] += delta[r].clamp(-0.5, 0.5);
         }

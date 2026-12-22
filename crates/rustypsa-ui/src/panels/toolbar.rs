@@ -47,6 +47,7 @@ pub fn draw_toolbar(app: &mut RustyPsaApp, ui: &mut Ui) {
             if ui.add_enabled(!app.undo_stack.is_empty(), egui::Button::new("Undo (Ctrl+Z)")).clicked() { app.undo(); ui.close_menu(); }
             if ui.add_enabled(!app.redo_stack.is_empty(), egui::Button::new("Redo (Ctrl+Y)")).clicked() { app.redo(); ui.close_menu(); }
             ui.separator();
+            if ui.button("Duplicate Selected (Ctrl+D)").clicked() { app.duplicate_selection(); ui.close_menu(); }
             if ui.button("Delete Selected (Del)").clicked() { app.delete_selection(); ui.close_menu(); }
             if ui.button("Equipment Library (IEC/ANSI)...").clicked() { app.library_open = true; ui.close_menu(); }
             if ui.button("Calculation Parameters...").clicked() { app.params_dialog_open = true; ui.close_menu(); }
@@ -102,6 +103,8 @@ pub fn draw_toolbar(app: &mut RustyPsaApp, ui: &mut Ui) {
         ui.menu_button("View", |ui| {
             if ui.button("Fit SLD to Screen").clicked() { app.request_fit = true; ui.close_menu(); }
             if ui.button("Auto Layout (HV -> MV -> LV)").clicked() { app.auto_layout(); ui.close_menu(); }
+            if ui.button("Align Buses Horizontally").clicked() { app.align_buses_horizontal(); ui.close_menu(); }
+            if ui.button("Align Buses Vertically").clicked() { app.align_buses_vertical(); ui.close_menu(); }
             ui.checkbox(&mut app.canvas.snap_to_grid, "Snap to Grid");
             ui.checkbox(&mut app.canvas.show_grid, "Show Dot Grid");
             ui.checkbox(&mut app.canvas.animate_flow, "Animate Power Flow");

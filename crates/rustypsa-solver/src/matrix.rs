@@ -2,6 +2,25 @@ use num_complex::Complex64;
 
 use crate::SolverError;
 
+/// Solve a sparse real linear system `A * x = b` using `faer` sparse LU with partial pivoting.
+/// Used automatically by Newton-Raphson load flow for larger grids (`dim >= 40`) to hit `< 1 s` on 1,000+ buses.
+pub fn solve_real_sparse(triplets: &[(usize, usize, f64)], b: &[f64], n: usize) -> Result<Vec<f64>, SolverError> {
+    use faer::linalg::solvers::Solve;
+    use faer::sparse::{SparseColMat, Triplet};
+    use faer::Col;
+
+    let ts: Vec<Triplet<usize, usize, f64>> = triplets
+        .iter()
+        .map(|&(r, c, v)| Triplet::new(r, c, v))
+        .collect();
+    let mat = SparseColMat::<usize, f64>::try_new_from_triplets(n, n, &ts)
+        .map_err(|_| SolverError::SingularMatrix(0))?;
+    let lu = mat.sp_lu().map_err(|_| SolverError::SingularMatrix(0))?;
+    let rhs = Col::from_fn(n, |i| b[i]);
+    let x = lu.solve(&rhs);
+    Ok((0..n).map(|i| x[i]).collect())
+}
+
 /// Solve real linear system A * x = b using Gaussian elimination with partial pivoting.
 pub fn solve_real(a: &[f64], b: &[f64], n: usize) -> Result<Vec<f64>, SolverError> {
     let mut m = a.to_vec();

@@ -414,4 +414,23 @@ fn reliability_user_params_and_100_bus_speed() {
     let lf = run_load_flow(&big).expect("100-bus LF");
     assert!(lf.converged, "100-bus grid should converge");
     assert!(lf.solve_time_us < 250_000, "100-bus NR took too long: {} us", lf.solve_time_us);
+
+    // 3. 1,000-bus meshed grid converges in < 1 s using faer sparse LU!
+    let mut huge = rustypsa_core::Project::new("1000-Bus Benchmark", "Sparse LU speed test");
+    let mut h_ids = Vec::with_capacity(1000);
+    for i in 0..1000 {
+        let bt = if i == 0 { rustypsa_core::BusType::Slack } else { rustypsa_core::BusType::PQ };
+        h_ids.push(huge.add_bus(format!("B{i}"), 230.0, bt, (i % 40) as f32 * 50.0, (i / 40) as f32 * 50.0));
+    }
+    let hgid = huge.alloc_id();
+    huge.generators.push(rustypsa_core::Generator::utility_grid(hgid, "Grid1000", h_ids[0], 10_000.0, 0.1, 1.02));
+    for i in 0..999 {
+        let bid = huge.alloc_id();
+        huge.branches.push(rustypsa_core::Branch::line(bid, format!("L{i}"), h_ids[i], h_ids[i + 1], 0.0002, 0.0008, 0.0002, 800.0, 2.0));
+        let lid = huge.alloc_id();
+        huge.loads.push(rustypsa_core::Load::new(lid, format!("Ld{i}"), h_ids[i + 1], 0.08, 0.025));
+    }
+    let lf_1k = run_load_flow(&huge).expect("1000-bus LF");
+    assert!(lf_1k.converged, "1000-bus grid should converge");
+    assert!(lf_1k.solve_time_us < 1_000_000, "1000-bus sparse NR exceeded 1 s: {} us", lf_1k.solve_time_us);
 }

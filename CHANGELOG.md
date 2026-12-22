@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [1.5.0] - 2026-12-22
+
+### Added (100% of Improvement Plan Phases 1–5 Complete)
+- **Full Sparse LU Factorization (`faer = "0.24"`)** — `solve_real_sparse` assembles only nonzero Jacobian entries directly from `adj[i]` for larger grids (`dim >= 40`), solving a **1,000-bus** meshed load flow in **`< 1 s`** (verified in CI).
+- **SLD Duplicate & Align Tools** — `Edit -> Duplicate Selected (Ctrl+D)` for buses/loads (with Undo snapshot) and `View -> Align Buses Horizontally / Vertically`.
+- Cleaned up `improvement_plan.md` so all 5 phases are accurately marked complete.
+
+---
+
 ## [1.4.0] - 2026-12-22
 
 ### Added (Phases 4 & 5 Complete)

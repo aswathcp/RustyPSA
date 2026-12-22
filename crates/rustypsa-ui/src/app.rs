@@ -1015,6 +1015,57 @@ impl RustyPsaApp {
         }
     }
 
+    pub fn duplicate_selection(&mut self) {
+        match self.selection {
+            Selection::Bus(id) => {
+                if let Some(orig) = self.project.find_bus(id).cloned() {
+                    self.push_undo();
+                    let new_id = self.project.add_bus(format!("{} (Copy)", orig.name), orig.nominal_kv, rustypsa_core::BusType::PQ, orig.x + 80.0, orig.y + 40.0);
+                    if let Some(nb) = self.project.find_bus_mut(new_id) {
+                        nb.system = orig.system;
+                        nb.breaker_rating_ka = orig.breaker_rating_ka;
+                        nb.electrode_config = orig.electrode_config;
+                        nb.gap_mm = orig.gap_mm;
+                        nb.working_distance_mm = orig.working_distance_mm;
+                        nb.arcing_time_s = orig.arcing_time_s;
+                    }
+                    self.selection = Selection::Bus(new_id);
+                    self.results_stale = true;
+                }
+            }
+            Selection::Load(id) => {
+                if let Some(orig) = self.project.loads.iter().find(|l| l.id == id).cloned() {
+                    self.push_undo();
+                    let nid = self.project.alloc_id();
+                    self.project.loads.push(rustypsa_core::Load::new(nid, format!("{} (Copy)", orig.name), orig.bus_id, orig.p_mw, orig.q_mvar));
+                    self.selection = Selection::Load(nid);
+                    self.results_stale = true;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn align_buses_horizontal(&mut self) {
+        if self.project.buses.is_empty() { return; }
+        self.push_undo();
+        let avg_y: f32 = self.project.buses.iter().map(|b| b.y).sum::<f32>() / self.project.buses.len() as f32;
+        for b in &mut self.project.buses {
+            b.y = (avg_y / 20.0).round() * 20.0;
+        }
+        self.request_fit = true;
+    }
+
+    pub fn align_buses_vertical(&mut self) {
+        if self.project.buses.is_empty() { return; }
+        self.push_undo();
+        let avg_x: f32 = self.project.buses.iter().map(|b| b.x).sum::<f32>() / self.project.buses.len() as f32;
+        for b in &mut self.project.buses {
+            b.x = (avg_x / 20.0).round() * 20.0;
+        }
+        self.request_fit = true;
+    }
+
     pub fn delete_selection(&mut self) {
         match self.selection {
             Selection::Bus(id) => { self.push_undo(); self.project.remove_bus(id); }
@@ -1038,6 +1089,7 @@ impl eframe::App for RustyPsaApp {
         if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Z)) { self.undo(); }
         if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Y)) { self.redo(); }
         if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::S)) { self.save_project(ctx, false); }
+        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::D)) && !ctx.wants_keyboard_input() { self.duplicate_selection(); }
         if ctx.input(|i| i.key_pressed(egui::Key::Delete)) && !ctx.wants_keyboard_input() { self.delete_selection(); }
 
         egui::TopBottomPanel::top("top_toolbar")
