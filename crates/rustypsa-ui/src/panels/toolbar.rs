@@ -73,6 +73,7 @@ pub fn draw_toolbar(app: &mut RustyPsaApp, ui: &mut Ui) {
             if ui.button("Line Constants / Sag & CT Sizing").clicked() { app.active_tab = ResultTab::Design; ui.close_menu(); }
             if ui.button("Grounding Grid (IEEE 80)").clicked() { app.active_tab = ResultTab::Grounding; ui.close_menu(); }
             if ui.button("DC / Lightning / PQ / Reliability").clicked() { app.active_tab = ResultTab::DcPqRel; ui.close_menu(); }
+            if ui.button("WLS / Monte Carlo / Hosting / UFLS").clicked() { app.active_tab = ResultTab::Advanced; ui.close_menu(); }
             if ui.button("Planning (DC / BESS / Export)").clicked() { app.active_tab = ResultTab::Planning; ui.close_menu(); }
             if ui.button("Load List & Panel Schedule").clicked() { app.active_tab = ResultTab::LoadList; ui.close_menu(); }
         });

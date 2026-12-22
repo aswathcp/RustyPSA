@@ -1,3 +1,4 @@
+pub mod advanced;
 pub mod arcflash;
 pub mod cable_sizing;
 pub mod contingency;
@@ -21,6 +22,7 @@ pub mod tcc;
 pub mod timeseries;
 pub mod ybus;
 
+pub use advanced::*;
 pub use arcflash::*;
 pub use cable_sizing::*;
 pub use contingency::*;

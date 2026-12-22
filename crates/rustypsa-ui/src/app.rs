@@ -3,13 +3,13 @@ use rustypsa_core::{
     BREAKER_RATINGS_KA, CABLE_LIBRARY, Project, ShortCircuitCase, Standard, TRANSFORMER_LIBRARY,
 };
 use rustypsa_solver::{
-    compute_network_health_full, run_arc_flash, run_cable_sizing, run_contingency, run_dc_pq_rel,
-    run_design_ext, run_eigenvalue, run_grid_code, run_grounding, run_harmonics, run_load_flow,
-    run_motor_starting, run_opf, run_planning, run_pv_curve, run_short_circuit,
-    run_solver_crosscheck, run_tcc, run_time_series, run_transient_stability, ArcFlashResult,
-    CableSizingResult, ContingencyResult, CrossCheckResult, DcPqRelResult, DesignExtResult,
-    EigenvalueResult, GridCodeResult, GroundingResult, HarmonicsResult, LoadFlowResult,
-    MotorStartingResult, NetworkHealth, OpfResult, PlanningResult, PvCurveResult,
+    compute_network_health_full, run_advanced, run_arc_flash, run_cable_sizing, run_contingency,
+    run_dc_pq_rel, run_design_ext, run_eigenvalue, run_grid_code, run_grounding, run_harmonics,
+    run_load_flow, run_motor_starting, run_opf, run_planning, run_pv_curve, run_short_circuit,
+    run_solver_crosscheck, run_tcc, run_time_series, run_transient_stability, AdvancedResult,
+    ArcFlashResult, CableSizingResult, ContingencyResult, CrossCheckResult, DcPqRelResult,
+    DesignExtResult, EigenvalueResult, GridCodeResult, GroundingResult, HarmonicsResult,
+    LoadFlowResult, MotorStartingResult, NetworkHealth, OpfResult, PlanningResult, PvCurveResult,
     ShortCircuitResult, StabilityResult, TccResult, TimeSeriesResult,
 };
 
@@ -40,13 +40,14 @@ pub enum ResultTab {
     Design,
     Grounding,
     DcPqRel,
+    Advanced,
     Planning,
     LoadList,
     Log,
 }
 
 impl ResultTab {
-    pub const ALL: [ResultTab; 20] = [
+    pub const ALL: [ResultTab; 21] = [
         ResultTab::LoadFlow,
         ResultTab::Contingency,
         ResultTab::TimeSeries,
@@ -64,6 +65,7 @@ impl ResultTab {
         ResultTab::Design,
         ResultTab::Grounding,
         ResultTab::DcPqRel,
+        ResultTab::Advanced,
         ResultTab::Planning,
         ResultTab::LoadList,
         ResultTab::Log,
@@ -88,6 +90,7 @@ impl ResultTab {
             ResultTab::Design => "Design / 21 / CT",
             ResultTab::Grounding => "Grounding",
             ResultTab::DcPqRel => "DC / PQ / Rel.",
+            ResultTab::Advanced => "WLS / MC / UFLS",
             ResultTab::Planning => "Planning",
             ResultTab::LoadList => "Load List",
             ResultTab::Log => "Log",
@@ -138,6 +141,7 @@ pub struct RustyPsaApp {
     pub plan_result: Option<PlanningResult>,
     pub design_result: Option<DesignExtResult>,
     pub dc_pq_rel_result: Option<DcPqRelResult>,
+    pub advanced_result: Option<AdvancedResult>,
     pub theme: ThemeKind,
     pub splash: SplashScreen,
     pub canvas: SldCanvas,
@@ -194,6 +198,7 @@ impl RustyPsaApp {
             plan_result: None,
             design_result: None,
             dc_pq_rel_result: None,
+            advanced_result: None,
             theme,
             splash: SplashScreen::new(),
             canvas: SldCanvas::new(),
@@ -395,6 +400,7 @@ impl RustyPsaApp {
         self.plan_result = Some(run_planning(&self.project, self.lf_result.as_ref(), self.sc_result.as_ref()));
         self.design_result = Some(run_design_ext(&self.project, self.lf_result.as_ref(), self.sc_result.as_ref()));
         self.dc_pq_rel_result = Some(run_dc_pq_rel(&self.project, self.lf_result.as_ref()));
+        self.advanced_result = Some(run_advanced(&self.project, self.lf_result.as_ref()));
         self.health = Some(compute_network_health_full(
             &self.project,
             self.lf_result.as_ref(),

@@ -434,6 +434,51 @@ pub fn draw_results(app: &mut RustyPsaApp, ui: &mut Ui) {
             }
         }
 
+        ResultTab::Advanced => {
+            if let Some(a) = &app.advanced_result {
+                ui.label(RichText::new("Unbalanced 3-Phase Summary").strong().color(p.accent));
+                ui.horizontal_wrapped(|ui| {
+                    kpi_chip(ui, "Va / Vb / Vc", &format!("{:.3} / {:.3} / {:.3} pu", a.unbal_va_pu, a.unbal_vb_pu, a.unbal_vc_pu), p.accent);
+                    kpi_chip(ui, "VUF %", &format!("{:.2}%", a.unbal_vuf_pct), if a.unbal_vuf_pct <= 2.0 { p.ok } else { p.danger });
+                });
+                ui.add_space(6.0);
+                ui.label(RichText::new("WLS State Estimation & Monte Carlo Load Flow").strong().color(p.phase_b));
+                ui.horizontal_wrapped(|ui| {
+                    kpi_chip(ui, "SCADA Meas.", &format!("{}", a.wls_measurements), p.text);
+                    kpi_chip(ui, "Max |r|", &format!("{:.4} pu", a.wls_max_residual_pu), if a.wls_bad_data { p.danger } else { p.ok });
+                    kpi_chip(ui, "Bad Data", if a.wls_bad_data { "FLAGGED" } else { "NONE" }, if a.wls_bad_data { p.danger } else { p.ok });
+                    kpi_chip(ui, "MC Trials", &format!("{}", a.mc_trials), p.accent);
+                    kpi_chip(ui, "MC V min/mean", &format!("{:.3} / {:.3} pu", a.mc_min_v_pu, a.mc_mean_v_pu), p.ok);
+                    kpi_chip(ui, "P95 Loss", &format!("{:.3} MW", a.mc_p95_loss_mw), p.warn);
+                });
+                ui.add_space(6.0);
+                ui.label(RichText::new("PV/DER Hosting Capacity & Frequency / UFLS").strong().color(p.accent_alt));
+                ui.horizontal_wrapped(|ui| {
+                    kpi_chip(ui, "Hosting Cap.", &format!("{:.1} MW", a.hosting_capacity_mw), p.ok);
+                    kpi_chip(ui, "Limit", &a.hosting_limit_reason, p.text);
+                    kpi_chip(ui, "Freq Nadir", &format!("{:.2} Hz", a.freq_nadir_hz), p.warn);
+                    kpi_chip(ui, "RoCoF", &format!("{:.2} Hz/s", a.rocof_hz_per_s), p.danger);
+                    kpi_chip(ui, "UFLS", &a.ufls_stage, p.accent);
+                });
+                ui.add_space(6.0);
+                ui.label(RichText::new("5-Year Load Forecast (+4.5%/yr)").strong().color(p.ok));
+                egui::Grid::new("fcst_tbl").striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+                    for h in ["Year", "Peak MW", "Est. Energy MWh", "Capacity Status"] {
+                        ui.label(RichText::new(h).strong().color(p.text_muted));
+                    }
+                    ui.end_row();
+                    for fy in &a.forecast {
+                        ui.monospace(format!("Year +{}", fy.year));
+                        ui.monospace(format!("{:.2}", fy.peak_mw));
+                        ui.monospace(format!("{:.0}", fy.energy_mwh));
+                        let col = if fy.status == "Adequate" { p.ok } else { p.warn };
+                        ui.label(RichText::new(&fy.status).strong().color(col));
+                        ui.end_row();
+                    }
+                });
+            }
+        }
+
         ResultTab::Planning => {
             if let Some(pl) = &app.plan_result {
                 ui.label(RichText::new("Data Center Site Screening").strong().color(p.accent));
