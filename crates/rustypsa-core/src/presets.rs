@@ -419,7 +419,14 @@ pub fn preset_ieee_30_bus() -> Project {
     for (k, &(f, t, r, x, b, is_tx)) in branches.iter().enumerate() {
         let id = p.alloc_id();
         if is_tx {
-            p.branches.push(Branch::transformer(id, format!("T{}-{}", f + 1, t + 1), ids[f], ids[t], r, x, 100.0, 1.0));
+            let tap = match (f + 1, t + 1) {
+                (6, 9) => 0.978,
+                (6, 10) => 0.969,
+                (4, 12) => 0.932,
+                (28, 27) => 0.968,
+                _ => 1.0,
+            };
+            p.branches.push(Branch::transformer(id, format!("T{}-{}", f + 1, t + 1), ids[f], ids[t], r, x, 100.0, tap));
         } else {
             p.branches.push(Branch::line(id, format!("L{}-{} ({})", f + 1, t + 1, k + 1), ids[f], ids[t], r, x, b, 130.0, 30.0));
         }

@@ -146,6 +146,7 @@ pub struct RustyPsaApp {
     pub redo_stack: Vec<Project>,
     pub new_dialog: NewProjectDraft,
     pub params_dialog_open: bool,
+    pub params_draft: Option<(Standard, rustypsa_core::ShortCircuitParams)>,
     pub library_open: bool,
     pub health_dashboard_open: bool,
     pub sc_dashboard_open: bool,
@@ -208,6 +209,7 @@ impl RustyPsaApp {
             redo_stack: Vec::new(),
             new_dialog: NewProjectDraft::default(),
             params_dialog_open: false,
+            params_draft: None,
             library_open: false,
             health_dashboard_open: false,
             sc_dashboard_open: false,
@@ -922,58 +924,70 @@ impl eframe::App for RustyPsaApp {
             if create_now { self.new_dialog.open = false; self.create_blank_project(); }
         }
 
-        // Study Parameters Modal (Electrisim/ETAP style!)
+        // Study Parameters Modal — edits a draft copy so Cancel truly reverts all changes!
         if self.params_dialog_open {
+            if self.params_draft.is_none() {
+                self.params_draft = Some((self.project.settings.standard, self.project.settings.short_circuit.clone()));
+            }
             let mut open = self.params_dialog_open;
             let mut calc_now = false;
-            egui::Window::new("Calculation & Study Parameters").open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ctx, |ui| {
-                ui.label(egui::RichText::new("Short Circuit (IEC 60909 / ANSI C37)").strong().color(p.accent));
-                let scp = &mut self.project.settings.short_circuit;
-                egui::Grid::new("sc_params_grid").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
-                    ui.label("Standard");
-                    ui.horizontal(|ui| {
-                        ui.selectable_value(&mut self.project.settings.standard, Standard::IEC, "IEC 60909");
-                        ui.selectable_value(&mut self.project.settings.standard, Standard::IEEE, "ANSI/IEEE C37");
+            let mut cancel_now = false;
+            if let Some((ref mut draft_std, ref mut draft_scp)) = self.params_draft {
+                egui::Window::new("Calculation & Study Parameters").open(&mut open).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ctx, |ui| {
+                    ui.label(egui::RichText::new("Short Circuit (IEC 60909 / ANSI C37)").strong().color(p.accent));
+                    egui::Grid::new("sc_params_grid").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
+                        ui.label("Standard");
+                        ui.horizontal(|ui| {
+                            ui.selectable_value(draft_std, Standard::IEC, "IEC 60909");
+                            ui.selectable_value(draft_std, Standard::IEEE, "ANSI C37 (unvalidated)");
+                        });
+                        ui.end_row();
+                        ui.label("Case");
+                        ui.horizontal(|ui| {
+                            ui.selectable_value(&mut draft_scp.case, ShortCircuitCase::Maximum, "Maximum");
+                            ui.selectable_value(&mut draft_scp.case, ShortCircuitCase::Minimum, "Minimum");
+                        });
+                        ui.end_row();
+                        ui.label("LV Voltage Tol.");
+                        ui.horizontal(|ui| {
+                            ui.selectable_value(&mut draft_scp.lv_tolerance_pct, 6.0, "6% (c=1.05)");
+                            ui.selectable_value(&mut draft_scp.lv_tolerance_pct, 10.0, "10% (c=1.10)");
+                        });
+                        ui.end_row();
+                        ui.label("Fault Resistance Rf (Ohm)");
+                        ui.add(egui::DragValue::new(&mut draft_scp.fault_resistance_ohm).range(0.0..=50.0).speed(0.05));
+                        ui.end_row();
+                        ui.label("Fault Reactance Xf (Ohm)");
+                        ui.add(egui::DragValue::new(&mut draft_scp.fault_reactance_ohm).range(0.0..=50.0).speed(0.05));
+                        ui.end_row();
+                        ui.label("Clearing Time tk (s)");
+                        ui.add(egui::DragValue::new(&mut draft_scp.clearing_time_s).range(0.02..=5.0).speed(0.05));
+                        ui.end_row();
+                        ui.label("Contact Parting t_min (ms)");
+                        ui.add(egui::DragValue::new(&mut draft_scp.contact_parting_ms).range(10.0..=200.0).speed(2.0));
+                        ui.end_row();
                     });
-                    ui.end_row();
-                    ui.label("Case");
+                    ui.add_space(10.0);
                     ui.horizontal(|ui| {
-                        ui.selectable_value(&mut scp.case, ShortCircuitCase::Maximum, "Maximum");
-                        ui.selectable_value(&mut scp.case, ShortCircuitCase::Minimum, "Minimum");
+                        let btn = egui::Button::new(egui::RichText::new("Calculate").strong().color(p.accent_text)).fill(p.accent);
+                        if ui.add(btn).clicked() { calc_now = true; }
+                        if ui.button("Cancel").clicked() { cancel_now = true; }
                     });
-                    ui.end_row();
-                    ui.label("LV Voltage Tol.");
-                    ui.horizontal(|ui| {
-                        ui.selectable_value(&mut scp.lv_tolerance_pct, 6.0, "6% (c=1.05)");
-                        ui.selectable_value(&mut scp.lv_tolerance_pct, 10.0, "10% (c=1.10)");
-                    });
-                    ui.end_row();
-                    ui.label("Fault Resistance Rf (Ohm)");
-                    ui.add(egui::DragValue::new(&mut scp.fault_resistance_ohm).range(0.0..=50.0).speed(0.05));
-                    ui.end_row();
-                    ui.label("Fault Reactance Xf (Ohm)");
-                    ui.add(egui::DragValue::new(&mut scp.fault_reactance_ohm).range(0.0..=50.0).speed(0.05));
-                    ui.end_row();
-                    ui.label("Clearing Time tk (s)");
-                    ui.add(egui::DragValue::new(&mut scp.clearing_time_s).range(0.02..=5.0).speed(0.05));
-                    ui.end_row();
-                    ui.label("Contact Parting t_min (ms)");
-                    ui.add(egui::DragValue::new(&mut scp.contact_parting_ms).range(10.0..=200.0).speed(2.0));
-                    ui.end_row();
                 });
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    let btn = egui::Button::new(egui::RichText::new("Calculate").strong().color(p.accent_text)).fill(p.accent);
-                    if ui.add(btn).clicked() { calc_now = true; }
-                    if ui.button("Cancel").clicked() { self.params_dialog_open = false; }
-                });
-            });
-            self.params_dialog_open = open;
-            if calc_now {
+            }
+            if !open || cancel_now {
+                self.params_dialog_open = false;
+                self.params_draft = None;
+            } else if calc_now {
+                if let Some((std_val, scp_val)) = self.params_draft.take() {
+                    self.push_undo();
+                    self.project.settings.standard = std_val;
+                    self.project.settings.short_circuit = scp_val;
+                }
                 self.params_dialog_open = false;
                 self.trigger_sim_animation(ctx);
                 self.run_all_analyses();
-                self.toast(ctx, "All 15 studies calculated with updated parameters!");
+                self.toast(ctx, "Studies recalculated with updated parameters.");
             }
         }
 
@@ -984,7 +998,7 @@ impl eframe::App for RustyPsaApp {
             let pct = (1.0 - (self.sim_anim_until - now) / 0.75).clamp(0.0, 1.0) as f32;
             egui::Area::new(egui::Id::new("sim_anim")).anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 56.0)).order(egui::Order::Foreground).show(ctx, |ui| {
                 egui::Frame::NONE.fill(p.bg_elevated).corner_radius(8.0).inner_margin(egui::Margin::symmetric(16, 8)).stroke(egui::Stroke::new(1.5_f32, p.accent)).show(ui, |ui| {
-                    ui.label(egui::RichText::new(format!("Running 15 Analysis Engines... {:.0}%", pct * 100.0)).strong().color(p.accent));
+                    ui.label(egui::RichText::new(format!("Running Analysis Engines... {:.0}%", pct * 100.0)).strong().color(p.accent));
                 });
             });
         } else if let Some((ref msg, until)) = self.status_toast {

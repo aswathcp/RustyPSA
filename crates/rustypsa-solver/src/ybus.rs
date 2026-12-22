@@ -101,10 +101,16 @@ pub fn build_sequence_ybus(
         }
         let i = index.idx(br.from_bus)?;
         let j = index.idx(br.to_bus)?;
-        let z = match seq {
+        let mut z = match seq {
             Sequence::Positive | Sequence::Negative => Complex64::new(br.r_pu, br.x_pu),
             Sequence::Zero => Complex64::new(br.r0_pu.max(br.r_pu), br.x0_pu.max(br.x_pu * 0.85)),
         };
+        // IEC 60909 Eq. (12b) impedance correction factor K_T for network transformers
+        if br.kind == rustypsa_core::BranchKind::Transformer {
+            let x_t_own = (br.x_pu * br.rating_mva / base_mva).clamp(0.01, 0.30);
+            let k_t = (0.95 * 1.10) / (1.0 + 0.6 * x_t_own);
+            z *= k_t;
+        }
         if z.norm() < 1e-12 {
             continue;
         }
