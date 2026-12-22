@@ -9,7 +9,10 @@ use std::time::Duration;
 use egui::{Color32, CornerRadius, Pos2, Rect, Vec2};
 
 const ICON_PNG: &[u8] = include_bytes!("../../../assets/icon.png");
+#[cfg(target_os = "windows")]
 const APP_EXE_BYTES: &[u8] = include_bytes!("../../../target/release/rustypsa.exe");
+#[cfg(not(target_os = "windows"))]
+const APP_EXE_BYTES: &[u8] = &[];
 const APP_ICON_ICO: &[u8] = include_bytes!("../../../assets/icon.ico");
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 

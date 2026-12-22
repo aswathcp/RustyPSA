@@ -247,4 +247,13 @@ fn phase2_regression_tests() {
     let r_11kv = cable.r_pu(1.0, 11.0, 100.0);
     let r_04kv = cable.r_pu(1.0, 0.4, 100.0);
     assert!(r_04kv > r_11kv * 700.0, "0.4 kV pu resistance must scale by (11/0.4)^2 = 756.25x");
+
+    // 4. Time series must NOT invent PV/BESS output on IEEE 14-bus (no solar/battery in model)
+    let p14 = preset_ieee_14_bus();
+    let ts14 = run_time_series(&p14);
+    assert!(ts14.points.iter().all(|pt| pt.pv_gen_mw == 0.0 && pt.bess_mw == 0.0));
+    // Verify IEEE 14-bus reference off-nominal transformer taps
+    assert!(p14.branches.iter().any(|b| b.name == "T4-7" && (b.tap_ratio - 0.978).abs() < 1e-4));
+    assert!(p14.branches.iter().any(|b| b.name == "T4-9" && (b.tap_ratio - 0.969).abs() < 1e-4));
+    assert!(p14.branches.iter().any(|b| b.name == "T5-6" && (b.tap_ratio - 0.932).abs() < 1e-4));
 }

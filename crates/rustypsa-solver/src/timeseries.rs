@@ -33,6 +33,20 @@ pub fn run_time_series(project: &Project) -> TimeSeriesResult {
     let mut energy = 0.0_f64;
     let mut loss_e = 0.0_f64;
 
+    // Detect actual PV and BESS assets in the user's project (never invent solar/storage!)
+    let pv_ids: Vec<(u64, f64)> = project
+        .generators
+        .iter()
+        .filter(|g| g.in_service && (g.name.to_uppercase().contains("PV") || g.name.to_uppercase().contains("SOLAR")))
+        .map(|g| (g.id, g.p_mw.max(0.0)))
+        .collect();
+    let bess_ids: Vec<(u64, f64)> = project
+        .generators
+        .iter()
+        .filter(|g| g.in_service && (g.name.to_uppercase().contains("BESS") || g.name.to_uppercase().contains("BATTERY")))
+        .map(|g| (g.id, g.s_rated_mva.max(0.0)))
+        .collect();
+
     for (h, &scale) in profile.iter().enumerate() {
         let mut p = project.clone();
         for l in &mut p.loads {
@@ -44,13 +58,28 @@ pub fn run_time_series(project: &Project) -> TimeSeriesResult {
         } else {
             0.0
         };
-        let bess_mw = if (16..=20).contains(&h) {
-            1.2 // discharge during evening peak
-        } else if (11..=14).contains(&h) {
-            -0.8 // charge from midday solar
-        } else {
-            0.0
-        };
+        let mut pv_gen_mw = 0.0_f64;
+        for (gid, cap_mw) in &pv_ids {
+            let out = cap_mw * pv_factor;
+            pv_gen_mw += out;
+            if let Some(g) = p.generators.iter_mut().find(|x| x.id == *gid) {
+                g.p_mw = out;
+            }
+        }
+        let mut bess_mw = 0.0_f64;
+        for (gid, cap_mva) in &bess_ids {
+            let out = if (16..=20).contains(&h) {
+                cap_mva * 0.6 // discharge during evening peak
+            } else if (11..=14).contains(&h) {
+                -cap_mva * 0.4 // charge from midday solar
+            } else {
+                0.0
+            };
+            bess_mw += out;
+            if let Some(g) = p.generators.iter_mut().find(|x| x.id == *gid) {
+                g.p_mw = out;
+            }
+        }
         let (load_mw, loss_mw, min_v) = match run_load_flow(&p) {
             Ok(lf) => (
                 lf.total_load_mw,
@@ -68,7 +97,7 @@ pub fn run_time_series(project: &Project) -> TimeSeriesResult {
             total_load_mw: load_mw,
             total_loss_mw: loss_mw,
             min_voltage_pu: min_v,
-            pv_gen_mw: pv_factor * (peak.max(1.0) * 0.22),
+            pv_gen_mw,
             bess_mw,
         });
     }

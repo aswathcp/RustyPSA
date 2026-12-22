@@ -299,7 +299,13 @@ pub fn preset_ieee_14_bus() -> Project {
     for (k, (f, t, r, x, b, is_tx)) in branches.into_iter().enumerate() {
         let id = p.alloc_id();
         if is_tx {
-            p.branches.push(Branch::transformer(id, format!("T{}-{}", f + 1, t + 1), ids[f], ids[t], r, x, 100.0, 1.0));
+            let tap = match (f + 1, t + 1) {
+                (4, 7) => 0.978,
+                (4, 9) => 0.969,
+                (5, 6) => 0.932,
+                _ => 1.0,
+            };
+            p.branches.push(Branch::transformer(id, format!("T{}-{}", f + 1, t + 1), ids[f], ids[t], r, x, 100.0, tap));
         } else {
             p.branches.push(Branch::line(id, format!("L{}-{} ({})", f + 1, t + 1, k + 1), ids[f], ids[t], r, x, b, 150.0, 25.0));
         }
@@ -314,6 +320,9 @@ pub fn preset_ieee_14_bus() -> Project {
         let id = p.alloc_id();
         p.loads.push(Load::new(id, format!("Load {}", idx + 1), ids[idx], pmw, qmvar));
     }
+    // Reference IEEE 14-bus shunt capacitor bank at Bus 9 (+19 Mvar reactive support)
+    let cap_id = p.alloc_id();
+    p.loads.push(Load::new(cap_id, "Cap 9 (19 Mvar)", ids[8], 0.0, -19.0));
     p
 }
 
