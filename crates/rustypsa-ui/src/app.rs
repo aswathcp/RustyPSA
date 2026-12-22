@@ -127,6 +127,15 @@ impl Default for NewProjectDraft {
     }
 }
 
+#[derive(Debug, Clone)]
+pub enum UpdateStatus {
+    Idle,
+    Checking,
+    UpToDate(String),
+    Available { latest: String, url: String },
+    Error(String),
+}
+
 pub struct RustyPsaApp {
     pub project: Project,
     pub current_file: Option<std::path::PathBuf>,
@@ -174,6 +183,8 @@ pub struct RustyPsaApp {
     pub log_lines: Vec<String>,
     pub request_fit: bool,
     pub icon_texture: Option<egui::TextureHandle>,
+    pub update_dialog_open: bool,
+    pub update_state: std::sync::Arc<std::sync::Mutex<UpdateStatus>>,
 }
 
 impl RustyPsaApp {
@@ -233,6 +244,8 @@ impl RustyPsaApp {
             log_lines: Vec::new(),
             request_fit: true,
             icon_texture,
+            update_dialog_open: false,
+            update_state: std::sync::Arc::new(std::sync::Mutex::new(UpdateStatus::Idle)),
         };
         app.log(format!(
             "{} v{} initialized ({} analysis modules ready).",
@@ -595,56 +608,81 @@ impl RustyPsaApp {
     }
 
     pub fn check_for_updates(&mut self, ctx: &egui::Context) {
-        let current = rustypsa_core::APP_VERSION;
-        let url = "https://api.github.com/repos/aswathcp/RustyPSA/releases/latest";
-        let out = if cfg!(target_os = "windows") {
-            std::process::Command::new("powershell")
-                .args([
+        self.update_dialog_open = true;
+        {
+            let mut st = self.update_state.lock().unwrap();
+            if matches!(*st, UpdateStatus::Checking) {
+                return;
+            }
+            *st = UpdateStatus::Checking;
+        }
+        let state = std::sync::Arc::clone(&self.update_state);
+        let ctx_clone = ctx.clone();
+        let current = rustypsa_core::APP_VERSION.to_string();
+
+        std::thread::spawn(move || {
+            let api_url = "https://api.github.com/repos/aswathcp/RustyPSA/releases/latest";
+            let releases_url = "https://github.com/aswathcp/RustyPSA/releases/latest".to_string();
+
+            let mut cmd = if cfg!(target_os = "windows") {
+                let mut c = std::process::Command::new("powershell");
+                c.args([
                     "-NoProfile",
+                    "-NonInteractive",
+                    "-WindowStyle",
+                    "Hidden",
                     "-Command",
                     &format!(
-                        "try {{ (Invoke-RestMethod -Uri '{url}' -Headers @{{'User-Agent'='RustyPSA'}} -TimeoutSec 6).tag_name }} catch {{ '' }}"
+                        "try {{ (Invoke-RestMethod -Uri '{api_url}' -Headers @{{'User-Agent'='RustyPSA'}} -TimeoutSec 8).tag_name }} catch {{ '' }}"
                     ),
-                ])
-                .output()
-        } else {
-            std::process::Command::new("curl")
-                .args(["-fsSL", "--max-time", "6", "-H", "User-Agent: RustyPSA", url])
-                .output()
-        };
-
-        let latest_tag = match out {
-            Ok(o) if o.status.success() => {
-                let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
-                if s.starts_with('{') {
-                    // Extract "tag_name":"vX.Y.Z" without extra JSON parsing boilerplate
-                    s.split("\"tag_name\"")
-                        .nth(1)
-                        .and_then(|r| r.split('"').nth(2))
-                        .unwrap_or("")
-                        .to_string()
-                } else {
-                    s
+                ]);
+                #[cfg(target_os = "windows")]
+                {
+                    use std::os::windows::process::CommandExt;
+                    c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
                 }
-            }
-            _ => String::new(),
-        };
-
-        if latest_tag.is_empty() {
-            self.toast(ctx, "Could not reach GitHub Releases. Check your connection.");
-            self.log("Update check: unable to reach GitHub API.");
-        } else {
-            let clean = latest_tag.trim_start_matches('v');
-            if clean == current {
-                self.toast(ctx, format!("RustyPSA v{current} is up to date!"));
-                self.log(format!("Update check: running latest version v{current}."));
+                c
             } else {
-                self.toast(ctx, format!("New release available: {latest_tag} (current v{current})"));
-                self.log(format!(
-                    "Update available: {latest_tag} — https://github.com/aswathcp/RustyPSA/releases/latest"
-                ));
+                let mut c = std::process::Command::new("curl");
+                c.args(["-fsSL", "--max-time", "8", "-H", "User-Agent: RustyPSA", api_url]);
+                c
+            };
+
+            let result = match cmd.output() {
+                Ok(o) if o.status.success() => {
+                    let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                    let tag = if s.starts_with('{') {
+                        s.split("\"tag_name\"")
+                            .nth(1)
+                            .and_then(|r| r.split('"').nth(2))
+                            .unwrap_or("")
+                            .to_string()
+                    } else {
+                        s
+                    };
+                    if tag.is_empty() {
+                        UpdateStatus::Error("Could not reach GitHub Releases. Please check your internet connection.".to_string())
+                    } else {
+                        let clean = tag.trim_start_matches('v');
+                        if clean == current {
+                            UpdateStatus::UpToDate(current)
+                        } else {
+                            UpdateStatus::Available {
+                                latest: tag,
+                                url: releases_url,
+                            }
+                        }
+                    }
+                }
+                Ok(_) => UpdateStatus::Error("GitHub API request failed or timed out.".to_string()),
+                Err(e) => UpdateStatus::Error(format!("Update check failed: {e}")),
+            };
+
+            if let Ok(mut st) = state.lock() {
+                *st = result;
             }
-        }
+            ctx_clone.request_repaint();
+        });
     }
 
     pub fn export_csv_dialog(&mut self, ctx: &egui::Context) {
@@ -967,6 +1005,68 @@ impl eframe::App for RustyPsaApp {
         if self.crosscheck_open {
             if let Some(ref cc) = self.crosscheck {
                 crate::dashboard::draw_crosscheck_window(ctx, &mut self.crosscheck_open, cc, p);
+            }
+        }
+
+        // Non-blocking Update Check Dialog (zero cmd window, zero UI freeze)
+        if self.update_dialog_open {
+            let mut open = self.update_dialog_open;
+            let status_snapshot = self.update_state.lock().map(|s| s.clone()).unwrap_or(UpdateStatus::Idle);
+            let mut retry = false;
+            egui::Window::new("Check for Updates")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .show(ctx, |ui| {
+                    ui.set_min_width(300.0);
+                    ui.label(egui::RichText::new(format!("Current version: v{}", rustypsa_core::APP_VERSION)).color(p.text_muted));
+                    ui.add_space(8.0);
+                    match status_snapshot {
+                        UpdateStatus::Idle => {
+                            ui.label("Click Check Now to query GitHub Releases.");
+                            if ui.button("Check Now").clicked() { retry = true; }
+                        }
+                        UpdateStatus::Checking => {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label(egui::RichText::new("Checking GitHub Releases...").color(p.accent));
+                            });
+                            ctx.request_repaint();
+                        }
+                        UpdateStatus::UpToDate(ver) => {
+                            ui.label(egui::RichText::new(format!("You are up to date (v{ver})!")).strong().color(p.ok));
+                            ui.add_space(6.0);
+                            if ui.button("Close").clicked() { self.update_dialog_open = false; }
+                        }
+                        UpdateStatus::Available { latest, url } => {
+                            ui.label(egui::RichText::new(format!("New version available: {latest}")).strong().color(p.accent));
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                let dl_btn = egui::Button::new(egui::RichText::new("Open Releases Page").strong().color(p.accent_text)).fill(p.accent);
+                                if ui.add(dl_btn).clicked() {
+                                    ctx.open_url(egui::OpenUrl::new_tab(url));
+                                }
+                                if ui.button("Close").clicked() { self.update_dialog_open = false; }
+                            });
+                        }
+                        UpdateStatus::Error(msg) => {
+                            ui.label(egui::RichText::new(msg).color(p.warn));
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                if ui.button("Retry").clicked() { retry = true; }
+                                if ui.button("Open GitHub").clicked() {
+                                    ctx.open_url(egui::OpenUrl::new_tab("https://github.com/aswathcp/RustyPSA/releases"));
+                                }
+                            });
+                        }
+                    }
+                });
+            if !open {
+                self.update_dialog_open = false;
+            }
+            if retry {
+                self.check_for_updates(ctx);
             }
         }
 
