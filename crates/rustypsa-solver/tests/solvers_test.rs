@@ -1,6 +1,6 @@
 use rustypsa_core::{
-    import_opendss, preset_ieee_14_bus, preset_ieee_30_bus, preset_ieee_5_bus, preset_ieee_9_bus,
-    preset_industrial_plant, LoadFlowMethod, Standard,
+    export_cim_xml, export_opendss, import_opendss, preset_ieee_14_bus, preset_ieee_30_bus,
+    preset_ieee_5_bus, preset_ieee_9_bus, preset_industrial_plant, LoadFlowMethod, Standard,
 };
 use rustypsa_solver::{
     compute_network_health_full, run_advanced, run_arc_flash, run_cable_sizing, run_contingency,
@@ -66,6 +66,32 @@ fn opendss_import_parses_and_solves() {
     assert_eq!(p.loads.len(), 1);
     let lf = run_load_flow(&p).expect("DSS load flow");
     assert!(lf.converged, "Imported OpenDSS circuit should converge");
+
+    // Verify OpenDSS export round-trip and CIM16 XML export
+    let exported_dss = export_opendss(&p);
+    assert!(exported_dss.contains("New Circuit."));
+    assert!(exported_dss.contains("New Transformer."));
+    let roundtrip = import_opendss(&exported_dss, "Roundtrip").expect("Roundtrip import");
+    assert_eq!(roundtrip.buses.len(), 3);
+
+    let cim = export_cim_xml(&p);
+    assert!(cim.contains("cim:TopologicalNode"));
+    assert!(cim.contains("cim:PowerTransformer"));
+    assert!(cim.contains("cim:EnergyConsumer"));
+}
+
+#[test]
+fn unbalanced_3ph_and_multimachine_stability() {
+    let p = preset_ieee_9_bus();
+    let ub = rustypsa_solver::run_unbalanced_load_flow(&p);
+    assert_eq!(ub.buses.len(), 9);
+    assert!(ub.buses.iter().all(|b| b.va_pu > 0.7 && b.va_pu < 1.25));
+    assert!(ub.max_vuf_pct >= 0.0 && ub.max_vuf_pct < 10.0);
+
+    let lf = run_load_flow(&p).expect("LF");
+    let stab = run_transient_stability(&p, Some(&lf));
+    assert_eq!(stab.multi_machine.len(), 3);
+    assert!(stab.multi_machine.iter().all(|m| !m.angles_deg.is_empty()));
 }
 
 #[test]

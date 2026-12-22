@@ -5,9 +5,10 @@ use chrono::Utc;
 use rust_xlsxwriter::{Color, Format, Workbook};
 use rustypsa_core::{BranchKind, Project, APP_NAME, APP_VERSION};
 use rustypsa_solver::{
-    ArcFlashResult, CableSizingResult, ContingencyResult, EigenvalueResult, GridCodeResult,
-    GroundingResult, HarmonicsResult, LoadFlowResult, MotorStartingResult, NetworkHealth,
-    OpfResult, PlanningResult, PvCurveResult, ShortCircuitResult, StabilityResult, TccResult,
+    AdvancedResult, ArcFlashResult, CableSizingResult, ContingencyResult, DcPqRelResult,
+    DesignExtResult, EigenvalueResult, EmissionsResult, GridCodeResult, GroundingResult,
+    HarmonicsResult, LoadFlowResult, MotorStartingResult, NetworkHealth, OpfResult,
+    PlanningResult, PvCurveResult, ShortCircuitResult, StabilityResult, TccResult,
     TimeSeriesResult,
 };
 
@@ -30,6 +31,10 @@ pub struct ReportBundle<'a> {
     pub eigen: Option<&'a EigenvalueResult>,
     pub gc: Option<&'a GridCodeResult>,
     pub plan: Option<&'a PlanningResult>,
+    pub design: Option<&'a DesignExtResult>,
+    pub dc_pq_rel: Option<&'a DcPqRelResult>,
+    pub advanced: Option<&'a AdvancedResult>,
+    pub v1_extras: Option<&'a EmissionsResult>,
 }
 
 /// Export a styled multi-sheet Excel (.xlsx) engineering report.
@@ -232,6 +237,85 @@ pub fn export_excel(path: &Path, b: &ReportBundle<'_>) -> Result<(), String> {
         ws.autofit();
     }
 
+    if let Some(d) = b.design {
+        let ws = wb.add_worksheet();
+        ws.set_name("Design_21_CT").map_err(|e| e.to_string())?;
+        for (c, h) in ["Bus", "Load (A)", "CT Ratio", "Fault (kA)", "Knee-Pt (V)", "Status"].iter().enumerate() {
+            ws.write_string_with_format(0, c as u16, *h, &hdr_fmt).map_err(|e| e.to_string())?;
+        }
+        for (r, ct) in d.ct_sizing.iter().enumerate() {
+            let row = (r + 1) as u32;
+            ws.write_string(row, 0, &ct.bus_name).map_err(|e| e.to_string())?;
+            ws.write_number_with_format(row, 1, ct.load_a, &num2).map_err(|e| e.to_string())?;
+            ws.write_string(row, 2, &ct.ct_ratio).map_err(|e| e.to_string())?;
+            ws.write_number_with_format(row, 3, ct.fault_ka, &num2).map_err(|e| e.to_string())?;
+            ws.write_number_with_format(row, 4, ct.knee_point_v, &num2).map_err(|e| e.to_string())?;
+            ws.write_string(row, 5, &ct.status).map_err(|e| e.to_string())?;
+        }
+        ws.autofit();
+    }
+
+    if let Some(dp) = b.dc_pq_rel {
+        let ws = wb.add_worksheet();
+        ws.set_name("DC_PQ_Rel").map_err(|e| e.to_string())?;
+        ws.write_string_with_format(0, 0, "Metric", &hdr_fmt).map_err(|e| e.to_string())?;
+        ws.write_string_with_format(0, 1, "Value", &hdr_fmt).map_err(|e| e.to_string())?;
+        let metrics = [
+            ("DC Bus Voltage (V)", dp.dc_bus_v),
+            ("IEC 61660 DC Ik (kA)", dp.dc_ik_ka),
+            ("IEC 61660 DC ip Peak (kA)", dp.dc_ip_ka),
+            ("DC Arc Energy (cal/cm2)", dp.dc_arc_energy_cal_cm2),
+            ("Lightning Strikes Nd (/yr)", dp.lightning_nd_per_yr),
+            ("Lightning Risk R1", dp.lightning_r1),
+            ("Flicker Pst", dp.flicker_pst),
+            ("Voltage Unbalance VUF (%)", dp.unbalance_vuf_pct),
+            ("SAIFI (int/cust-yr)", dp.saifi),
+            ("SAIDI (hr/cust-yr)", dp.saidi_hr),
+            ("ASAI (%)", dp.asai_pct),
+        ];
+        for (i, (k, v)) in metrics.iter().enumerate() {
+            ws.write_string((i + 1) as u32, 0, *k).map_err(|e| e.to_string())?;
+            ws.write_number_with_format((i + 1) as u32, 1, *v, &num4).map_err(|e| e.to_string())?;
+        }
+        ws.autofit();
+    }
+
+    if let Some(adv) = b.advanced {
+        let ws = wb.add_worksheet();
+        ws.set_name("WLS_MC_UFLS").map_err(|e| e.to_string())?;
+        ws.write_string_with_format(0, 0, "Year", &hdr_fmt).map_err(|e| e.to_string())?;
+        ws.write_string_with_format(0, 1, "Peak Load (MW)", &hdr_fmt).map_err(|e| e.to_string())?;
+        ws.write_string_with_format(0, 2, "Annual Energy (MWh)", &hdr_fmt).map_err(|e| e.to_string())?;
+        for (i, f) in adv.forecast.iter().enumerate() {
+            let row = (i + 1) as u32;
+            ws.write_number(row, 0, f.year as f64).map_err(|e| e.to_string())?;
+            ws.write_number_with_format(row, 1, f.peak_mw, &num2).map_err(|e| e.to_string())?;
+            ws.write_number_with_format(row, 2, f.energy_mwh, &num2).map_err(|e| e.to_string())?;
+        }
+        ws.autofit();
+    }
+
+    if let Some(v1) = b.v1_extras {
+        let ws = wb.add_worksheet();
+        ws.set_name("87T_CO2").map_err(|e| e.to_string())?;
+        ws.write_string_with_format(0, 0, "Relay / Metric", &hdr_fmt).map_err(|e| e.to_string())?;
+        ws.write_string_with_format(0, 1, "Value / Pickup", &hdr_fmt).map_err(|e| e.to_string())?;
+        ws.write_string_with_format(0, 2, "Slope / Unit", &hdr_fmt).map_err(|e| e.to_string())?;
+        ws.write_string(1, 0, "Annual CO2 Emissions").map_err(|e| e.to_string())?;
+        ws.write_number_with_format(1, 1, v1.co2_tonnes_yr, &num2).map_err(|e| e.to_string())?;
+        ws.write_string(1, 2, "tonnes/yr").map_err(|e| e.to_string())?;
+        ws.write_string(2, 0, "Daily Fuel Cost").map_err(|e| e.to_string())?;
+        ws.write_number_with_format(2, 1, v1.fuel_cost_usd_day, &num2).map_err(|e| e.to_string())?;
+        ws.write_string(2, 2, "USD/day").map_err(|e| e.to_string())?;
+        for (i, d) in v1.diff_87.iter().enumerate() {
+            let row = (i + 3) as u32;
+            ws.write_string(row, 0, &d.transformer_name).map_err(|e| e.to_string())?;
+            ws.write_number_with_format(row, 1, d.pickup_pu, &num3).map_err(|e| e.to_string())?;
+            ws.write_string(row, 2, format!("Slope {:.0}%", d.slope_pct)).map_err(|e| e.to_string())?;
+        }
+        ws.autofit();
+    }
+
     wb.save(path).map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -363,6 +447,37 @@ pub fn export_pdf(path: &Path, b: &ReportBundle<'_>) -> Result<(), String> {
         detail_lines.push((format!("Data Center: {:.1} MW avail ({:.1} MW N-1)  |  Score {}/100 ({})", pl.dc_available_mw, pl.dc_n1_firm_mw, pl.dc_suitability_score, pl.dc_rating), false));
         detail_lines.push((format!("BESS: {:.2} MW / {:.2} MWh  |  STATCOM: {:.2} MVA ({:.1} MJ supercap)", pl.bess_power_mw, pl.bess_energy_mwh, pl.statcom_mva, pl.supercap_mj), false));
         detail_lines.push((format!("Export Availability: {:.2}%  |  Cap: {:.1} MW  |  Curtailment: {:.1} MWh/yr", pl.export_availability_pct, pl.export_capacity_mw, pl.curtailment_mwh_yr), false));
+    }
+
+    if let Some(d) = b.design {
+        push_hdr(&mut detail_lines, "16. DESIGN / CT SIZING (5P20) & HARMONIC FILTERS");
+        for ct in &d.ct_sizing {
+            detail_lines.push((format!("{:<22} Load={:>6.1}A  CT={:<10} Fault={:>6.2}kA  Vk={:>5.0}V  {}", trunc(&ct.bus_name, 22), ct.load_a, ct.ct_ratio, ct.fault_ka, ct.knee_point_v, ct.status), false));
+        }
+        for hf in &d.harmonic_filters {
+            detail_lines.push((format!("Filter h={:<2}  Q={:>5.2} Mvar  C={:>6.2} uF  L={:>6.2} mH  Rd={:>5.3} ohm", hf.tuned_order, hf.q_mvar, hf.c_uf, hf.l_mh, hf.r_damp_ohm), false));
+        }
+    }
+
+    if let Some(dp) = b.dc_pq_rel {
+        push_hdr(&mut detail_lines, "17. DC (IEC 61660) / LIGHTNING (IEC 62305) / PQ / RELIABILITY");
+        detail_lines.push((format!("DC Bus: {:.0} V  |  Ik={:.2} kA  |  ip={:.2} kA  |  Arc={:.2} cal/cm2 ({})", dp.dc_bus_v, dp.dc_ik_ka, dp.dc_ip_ka, dp.dc_arc_energy_cal_cm2, dp.dc_ppe), false));
+        detail_lines.push((format!("Lightning Nd: {:.4}/yr  |  Risk R1: {:.2e}  |  LPL: {}", dp.lightning_nd_per_yr, dp.lightning_r1, dp.lightning_lpl), false));
+        detail_lines.push((format!("PQ: Pst={:.2}  |  VUF={:.2}%  |  Cap={:.2} Mvar  |  ASAI={:.3}%  |  SAIDI={:.2} hr", dp.flicker_pst, dp.unbalance_vuf_pct, dp.required_cap_mvar, dp.asai_pct, dp.saidi_hr), false));
+    }
+
+    if let Some(adv) = b.advanced {
+        push_hdr(&mut detail_lines, "18. WLS / MONTE CARLO / HOSTING / UFLS / FORECAST");
+        detail_lines.push((format!("WLS: {} meas, RMS err={:.4} pu  |  MC({} trials): Vmin={:.3} pu, P95 loss={:.3} MW", adv.wls_measurements, adv.wls_rms_error_pu, adv.mc_trials, adv.mc_min_v_pu, adv.mc_p95_loss_mw), false));
+        detail_lines.push((format!("Hosting Cap: {:.2} MW ({})  |  UFLS Nadir: {:.2} Hz ({})", adv.hosting_capacity_mw, adv.hosting_limit_reason, adv.freq_nadir_hz, adv.ufls_stage), false));
+    }
+
+    if let Some(v1) = b.v1_extras {
+        push_hdr(&mut detail_lines, "19. DIFFERENTIAL (87T) & CO2 EMISSIONS");
+        detail_lines.push((format!("Gen: {:.1} MWh/day  |  Fuel Cost: ${:.2}/day  |  CO2: {:.1} t/day ({:.0} t/yr)", v1.total_gen_mwh_day, v1.fuel_cost_usd_day, v1.co2_tonnes_day, v1.co2_tonnes_yr), false));
+        for d in &v1.diff_87 {
+            detail_lines.push((format!("{:<22} I_HV={:>6.1}A  I_LV={:>6.1}A  Slope={:.0}%  Pickup={:.2}pu  {}", trunc(&d.transformer_name, 22), d.i_hv_a, d.i_lv_a, d.slope_pct, d.pickup_pu, d.status), false));
+        }
     }
 
     let pdf_bytes = build_full_pdf(b, &detail_lines);
@@ -833,6 +948,7 @@ mod tests {
             ms: Some(&ms), cs: Some(&cs), harm: Some(&harm), tcc: Some(&tcc), stab: Some(&stab),
             gnd: Some(&gnd), cont: Some(&cont), ts: Some(&ts), pv: Some(&pv), opf: Some(&opf),
             eigen: Some(&eigen), gc: Some(&gc), plan: Some(&plan),
+            design: None, dc_pq_rel: None, advanced: None, v1_extras: None,
         };
 
         let tmp = std::env::temp_dir();

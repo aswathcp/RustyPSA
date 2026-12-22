@@ -1,7 +1,7 @@
 use rustypsa_core::{
-    import_opendss, preset_ieee_14_bus, preset_ieee_30_bus, preset_ieee_5_bus, preset_ieee_9_bus,
-    preset_industrial_plant, BREAKER_RATINGS_KA, CABLE_LIBRARY, Project, ShortCircuitCase,
-    Standard, TRANSFORMER_LIBRARY,
+    export_cim_xml, export_opendss, import_opendss, preset_ieee_14_bus, preset_ieee_30_bus,
+    preset_ieee_5_bus, preset_ieee_9_bus, preset_industrial_plant, BREAKER_RATINGS_KA,
+    CABLE_LIBRARY, Project, ShortCircuitCase, Standard, TRANSFORMER_LIBRARY,
 };
 use rustypsa_solver::{
     compute_network_health_full, run_advanced, run_arc_flash, run_cable_sizing, run_contingency,
@@ -132,7 +132,9 @@ pub enum UpdateStatus {
     Idle,
     Checking,
     UpToDate(String),
-    Available { latest: String, url: String },
+    Available { latest: String, url: String, asset_url: Option<String> },
+    Downloading { latest: String },
+    ReadyToInstall { latest: String, installer_path: std::path::PathBuf },
     Error(String),
 }
 
@@ -524,6 +526,10 @@ impl RustyPsaApp {
             eigen: self.eigen_result.as_ref(),
             gc: self.gc_result.as_ref(),
             plan: self.plan_result.as_ref(),
+            design: self.design_result.as_ref(),
+            dc_pq_rel: self.dc_pq_rel_result.as_ref(),
+            advanced: self.advanced_result.as_ref(),
+            v1_extras: self.v1_result.as_ref(),
         }
     }
 
@@ -633,7 +639,7 @@ impl RustyPsaApp {
                     "Hidden",
                     "-Command",
                     &format!(
-                        "try {{ (Invoke-RestMethod -Uri '{api_url}' -Headers @{{'User-Agent'='RustyPSA'}} -TimeoutSec 8).tag_name }} catch {{ '' }}"
+                        "try {{ $r = Invoke-RestMethod -Uri '{api_url}' -Headers @{{'User-Agent'='RustyPSA'}} -TimeoutSec 8; $a = ($r.assets | Where-Object {{ $_.name -like '*Setup*.exe' }} | Select-Object -First 1).browser_download_url; \"$($r.tag_name)|$a\" }} catch {{ '' }}"
                     ),
                 ]);
                 #[cfg(target_os = "windows")]
@@ -651,14 +657,18 @@ impl RustyPsaApp {
             let result = match cmd.output() {
                 Ok(o) if o.status.success() => {
                     let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
-                    let tag = if s.starts_with('{') {
-                        s.split("\"tag_name\"")
+                    let (tag, asset_url) = if s.starts_with('{') {
+                        let t = s.split("\"tag_name\"")
                             .nth(1)
                             .and_then(|r| r.split('"').nth(2))
                             .unwrap_or("")
-                            .to_string()
+                            .to_string();
+                        (t, None)
+                    } else if let Some((t, a)) = s.split_once('|') {
+                        let asset = if a.trim().is_empty() { None } else { Some(a.trim().to_string()) };
+                        (t.trim().to_string(), asset)
                     } else {
-                        s
+                        (s, None)
                     };
                     if tag.is_empty() {
                         UpdateStatus::Error("Could not reach GitHub Releases. Please check your internet connection.".to_string())
@@ -670,6 +680,7 @@ impl RustyPsaApp {
                             UpdateStatus::Available {
                                 latest: tag,
                                 url: releases_url,
+                                asset_url,
                             }
                         }
                     }
@@ -683,6 +694,83 @@ impl RustyPsaApp {
             }
             ctx_clone.request_repaint();
         });
+    }
+
+    pub fn start_update_download(&mut self, ctx: &egui::Context, latest: String, asset_url: String) {
+        let state = std::sync::Arc::clone(&self.update_state);
+        let ctx_clone = ctx.clone();
+        if let Ok(mut st) = state.lock() {
+            *st = UpdateStatus::Downloading { latest: latest.clone() };
+        }
+        std::thread::spawn(move || {
+            let dest = std::env::temp_dir().join(format!("RustyPSA-Setup-{latest}.exe"));
+            let mut cmd = std::process::Command::new("powershell");
+            cmd.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-Command",
+                &format!(
+                    "Invoke-WebRequest -Uri '{asset_url}' -OutFile '{}' -UseBasicParsing -TimeoutSec 120",
+                    dest.display()
+                ),
+            ]);
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x0800_0000);
+            }
+            let ok = cmd.status().map(|s| s.success()).unwrap_or(false) && dest.exists();
+            if let Ok(mut st) = state.lock() {
+                if ok {
+                    *st = UpdateStatus::ReadyToInstall { latest, installer_path: dest };
+                } else {
+                    *st = UpdateStatus::Error("Failed to download installer from GitHub Releases.".to_string());
+                }
+            }
+            ctx_clone.request_repaint();
+        });
+    }
+
+    pub fn export_opendss_dialog(&mut self, ctx: &egui::Context) {
+        let safe_name = sanitize_filename(&self.project.name);
+        if let Some(mut path) = rfd::FileDialog::new()
+            .set_file_name(format!("{safe_name}.dss"))
+            .add_filter("OpenDSS Script (*.dss)", &["dss"])
+            .save_file()
+        {
+            if path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase() != "dss" {
+                path.set_extension("dss");
+            }
+            match std::fs::write(&path, export_opendss(&self.project)) {
+                Ok(()) => {
+                    self.log(format!("Exported OpenDSS: {}", path.display()));
+                    self.toast(ctx, "OpenDSS (.dss) exported!");
+                }
+                Err(e) => self.toast(ctx, format!("OpenDSS ERROR: {e}")),
+            }
+        }
+    }
+
+    pub fn export_cim_dialog(&mut self, ctx: &egui::Context) {
+        let safe_name = sanitize_filename(&self.project.name);
+        if let Some(mut path) = rfd::FileDialog::new()
+            .set_file_name(format!("{safe_name}_cim.xml"))
+            .add_filter("CIM16 RDF/XML (*.xml)", &["xml"])
+            .save_file()
+        {
+            if path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase() != "xml" {
+                path.set_extension("xml");
+            }
+            match std::fs::write(&path, export_cim_xml(&self.project)) {
+                Ok(()) => {
+                    self.log(format!("Exported CIM XML: {}", path.display()));
+                    self.toast(ctx, "CIM16 XML exported!");
+                }
+                Err(e) => self.toast(ctx, format!("CIM ERROR: {e}")),
+            }
+        }
     }
 
     pub fn export_csv_dialog(&mut self, ctx: &egui::Context) {
@@ -1008,18 +1096,20 @@ impl eframe::App for RustyPsaApp {
             }
         }
 
-        // Non-blocking Update Check Dialog (zero cmd window, zero UI freeze)
+        // Non-blocking Update Check & One-Click Auto-Updater Dialog
         if self.update_dialog_open {
             let mut open = self.update_dialog_open;
             let status_snapshot = self.update_state.lock().map(|s| s.clone()).unwrap_or(UpdateStatus::Idle);
             let mut retry = false;
+            let mut dl_req: Option<(String, String)> = None;
+            let mut install_path: Option<std::path::PathBuf> = None;
             egui::Window::new("Check for Updates")
                 .open(&mut open)
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .show(ctx, |ui| {
-                    ui.set_min_width(300.0);
+                    ui.set_min_width(320.0);
                     ui.label(egui::RichText::new(format!("Current version: v{}", rustypsa_core::APP_VERSION)).color(p.text_muted));
                     ui.add_space(8.0);
                     match status_snapshot {
@@ -1039,15 +1129,38 @@ impl eframe::App for RustyPsaApp {
                             ui.add_space(6.0);
                             if ui.button("Close").clicked() { self.update_dialog_open = false; }
                         }
-                        UpdateStatus::Available { latest, url } => {
+                        UpdateStatus::Available { latest, url, asset_url } => {
                             ui.label(egui::RichText::new(format!("New version available: {latest}")).strong().color(p.accent));
                             ui.add_space(6.0);
                             ui.horizontal(|ui| {
-                                let dl_btn = egui::Button::new(egui::RichText::new("Open Releases Page").strong().color(p.accent_text)).fill(p.accent);
-                                if ui.add(dl_btn).clicked() {
+                                if let Some(aurl) = asset_url {
+                                    let btn = egui::Button::new(egui::RichText::new("Download & Update").strong().color(p.accent_text)).fill(p.accent);
+                                    if ui.add(btn).clicked() {
+                                        dl_req = Some((latest, aurl));
+                                    }
+                                }
+                                if ui.button("Open Releases Page").clicked() {
                                     ctx.open_url(egui::OpenUrl::new_tab(url));
                                 }
-                                if ui.button("Close").clicked() { self.update_dialog_open = false; }
+                            });
+                        }
+                        UpdateStatus::Downloading { latest } => {
+                            ui.horizontal(|ui| {
+                                ui.spinner();
+                                ui.label(egui::RichText::new(format!("Downloading RustyPSA {latest} installer...")).color(p.accent));
+                            });
+                            ui.add(egui::ProgressBar::new(0.6).animate(true));
+                            ctx.request_repaint();
+                        }
+                        UpdateStatus::ReadyToInstall { latest, installer_path } => {
+                            ui.label(egui::RichText::new(format!("Installer {latest} ready!")).strong().color(p.ok));
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                let btn = egui::Button::new(egui::RichText::new("Install & Restart").strong().color(p.accent_text)).fill(p.ok);
+                                if ui.add(btn).clicked() {
+                                    install_path = Some(installer_path);
+                                }
+                                if ui.button("Later").clicked() { self.update_dialog_open = false; }
                             });
                         }
                         UpdateStatus::Error(msg) => {
@@ -1067,6 +1180,13 @@ impl eframe::App for RustyPsaApp {
             }
             if retry {
                 self.check_for_updates(ctx);
+            }
+            if let Some((latest, aurl)) = dl_req {
+                self.start_update_download(ctx, latest, aurl);
+            }
+            if let Some(ip) = install_path {
+                let _ = std::process::Command::new(&ip).spawn();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }
 

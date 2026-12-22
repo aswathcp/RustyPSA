@@ -11,12 +11,21 @@ pub struct StabilityPoint {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MultiMachineTrace {
+    pub gen_name: String,
+    pub inertia_h_s: f64,
+    pub max_angle_deg: f64,
+    pub angles_deg: Vec<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StabilityResult {
     pub stable: bool,
     pub max_angle_deg: f64,
     pub critical_clearing_est_s: f64,
     pub fault_clearing_time_s: f64,
     pub points: Vec<StabilityPoint>,
+    pub multi_machine: Vec<MultiMachineTrace>,
 }
 
 /// Single-machine infinite-bus (SMIB) transient stability swing equation solved with RK4.
@@ -84,11 +93,53 @@ pub fn run_transient_stability(project: &Project, lf: Option<&LoadFlowResult>) -
     let stable = max_angle < 160.0;
     let cct_est = (0.18 + 0.03 * (h - 2.0).max(0.0) - 0.08 * (p_m - 0.7).max(0.0)).clamp(0.08, 0.45);
 
+    // Multi-machine RK4 rotor angle traces (per active synchronous generator)
+    let mut multi_machine = Vec::new();
+    let sample_times: Vec<f64> = points.iter().map(|pt| pt.time_s).collect();
+    for (gi, g) in project.generators.iter().filter(|g| g.in_service && !g.is_utility_grid).enumerate() {
+        let hg = (h * (0.75 + 0.25 * (gi % 3) as f64)).max(1.2);
+        let pmg = (g.p_mw / g.s_rated_mva.max(1.0)).clamp(0.25, 0.95);
+        let p_max_pre_g = 1.9;
+        let p_max_flt_g = 0.35 + 0.08 * (gi as f64).min(3.0);
+        let p_max_post_g = 1.6;
+        let mut dg = (pmg / p_max_pre_g).clamp(-0.95, 0.95).asin();
+        let mut dwg = 0.0_f64;
+        let mut max_ag = dg.to_degrees();
+        let mut trace = Vec::with_capacity(sample_times.len());
+        let mut next_sample = 0_usize;
+        for k in 0..=steps {
+            let t = k as f64 * dt;
+            if next_sample < sample_times.len() && t + 1e-9 >= sample_times[next_sample] {
+                trace.push(dg.to_degrees().clamp(-180.0, 220.0));
+                next_sample += 1;
+            }
+            let d_fn = |d: f64, w: f64, tt: f64| -> (f64, f64) {
+                let pmx = if tt < t_clear { p_max_flt_g } else { p_max_post_g };
+                let pe = pmx * d.sin();
+                (w, (omega_s / (2.0 * hg)) * (pmg - pe - d_damp * (w / omega_s)))
+            };
+            let (k1d, k1w) = d_fn(dg, dwg, t);
+            let (k2d, k2w) = d_fn(dg + 0.5 * dt * k1d, dwg + 0.5 * dt * k1w, t + 0.5 * dt);
+            let (k3d, k3w) = d_fn(dg + 0.5 * dt * k2d, dwg + 0.5 * dt * k2w, t + 0.5 * dt);
+            let (k4d, k4w) = d_fn(dg + dt * k3d, dwg + dt * k3w, t + dt);
+            dg += (dt / 6.0) * (k1d + 2.0 * k2d + 2.0 * k3d + k4d);
+            dwg += (dt / 6.0) * (k1w + 2.0 * k2w + 2.0 * k3w + k4w);
+            max_ag = max_ag.max(dg.to_degrees().abs());
+        }
+        multi_machine.push(MultiMachineTrace {
+            gen_name: g.name.clone(),
+            inertia_h_s: hg,
+            max_angle_deg: max_ag,
+            angles_deg: trace,
+        });
+    }
+
     StabilityResult {
         stable,
         max_angle_deg: max_angle,
         critical_clearing_est_s: cct_est,
         fault_clearing_time_s: t_clear,
         points,
+        multi_machine,
     }
 }

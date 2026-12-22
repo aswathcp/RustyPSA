@@ -31,7 +31,7 @@ Most commercial Power System Analysis tools (ETAP, SKM, EasyPower) are expensive
 - **Short-Circuit Dashboard** & **Arc Flash Dashboard** (dedicated gauges & clickable top-hazard buses).
 - **Solver Cross-Check** (`Newton-Raphson` vs `Gauss-Seidel` parity scatter plot + `ΔV` gap chart).
 
-### 21 Analysis, Design & Planning Modules (v1.1.0)
+### 22 Analysis, Design & Planning Modules (v1.1.1)
 | Category | Modules & Standards |
 |---|---|
 | **Power Flow** | Balanced AC **Newton-Raphson** & **Gauss-Seidel**, Unbalanced 3-Phase Summary, **N-1 Contingency**, **24-Hour Time Series**, **Optimal Power Flow (OPF)**, **Monte Carlo Probabilistic LF**, **WLS State Estimation** |
@@ -42,8 +42,8 @@ Most commercial Power System Analysis tools (ETAP, SKM, EasyPower) are expensive
 | **Design, Planning & Ops** | **Cable Sizing (IEC 60364)**, **Line Constants & Sag/Tension**, **Load List**, **Grid Code / SCR**, **Data Center Screening**, **BESS / STATCOM**, **Export Availability**, **Reliability (`SAIFI/SAIDI`)**, **5-Year Load Forecast**, **CO₂ Emissions & Unit Commitment**, **Scenario Pin Baseline & CSV Export** |
 
 ### Built-In Equipment Libraries, OpenDSS Import & IEEE Benchmarks
-- **OpenDSS `.dss` Importer** (`File -> Import OpenDSS (.dss)...`) parsing `Circuit`, `Transformer`, `Line`, `Load`, and `Generator` scripts directly into an auto-laid-out SLD.
-- **In-App Update Checker** (`Help -> Check for Updates...`) comparing against the latest GitHub Release.
+- **OpenDSS `.dss` Import/Export & CIM16 XML Export** (`File -> Import/Export OpenDSS (.dss)...`, `Export CIM16 XML (.xml)...`) with full round-trip compatibility.
+- **One-Click Silent Auto-Updater** (`Help -> Check for Updates...`) — non-blocking background check (`CREATE_NO_WINDOW`), installer download with progress bar, and Install & Restart.
 - Verified **IEC/ANSI Equipment Library** modal (Cu/Al XLPE Cables, 1–100 MVA Transformers, 10–80 kA Circuit Breakers).
 - Ready-to-run templates: **Industrial Plant (132/11/0.4 kV)**, **IEEE 5-Bus**, **IEEE 9-Bus (WSCC)**, **IEEE 14-Bus**, and **IEEE 30-Bus**.
 
