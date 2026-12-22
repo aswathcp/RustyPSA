@@ -28,9 +28,9 @@ Most commercial Power System Analysis tools (ETAP, SKM, EasyPower) are expensive
 
 Pre-built binaries for **Windows**, **Linux**, and **macOS** are published automatically on every release:
 
-👉 **[GitHub Releases (v1.2.0 Latest)](https://github.com/aswathcp/RustyPSA/releases/latest)**
+👉 **[GitHub Releases (v1.3.0 Latest)](https://github.com/aswathcp/RustyPSA/releases/latest)**
 
-- **Windows:** Download `RustyPSA-Setup-v1.2.0.exe` (single-file animated installer, no admin required, OneDrive-safe Desktop/Start Menu shortcuts, `.rpsa` file association) or the portable `.zip`.
+- **Windows:** Download `RustyPSA-Setup-v1.3.0.exe` (single-file animated installer, no admin required, OneDrive-safe Desktop/Start Menu shortcuts, `.rpsa` file association) or the portable `.zip`.
 - **Linux:** Download the `.tar.gz` archive.
 - **macOS:** Download the `.tar.gz` archive.
 - **Updates:** Use **`Help -> Check for Updates...`** inside the app for silent, non-blocking update checks with **one-click download & Install & Restart**.
@@ -107,7 +107,7 @@ cargo build --release -p rustypsa-setup
 
 ## Release History
 
-See [CHANGELOG.md](CHANGELOG.md) for full details on every version (`v0.7.0` → `v1.2.0`).
+See [CHANGELOG.md](CHANGELOG.md) for full details on every version (`v0.7.0` → `v1.3.0`).
 
 ## Contributing
 

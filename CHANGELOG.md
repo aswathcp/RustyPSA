@@ -6,6 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [1.3.0] - 2026-12-22
+
+### Added (Phase 3 & Phase 4)
+- **Validated IEEE 1584-2018 Arc Flash Engine** — replaced the custom screening equation with the MIT-licensed pure-Rust `arcflash` crate (`0.1.1`, port of `LiaungYip/arcflash` using `uom` units):
+  - All 5 electrode configurations (`VCB`, `VCBB`, `HCB`, `VOA`, `HOA`) with exact `600 V / 2.7 kV / 14.3 kV` interpolation and enclosure size correction factor (`CF`).
+  - Dual-current evaluation (**both** `I_arc` and reduced `I_arc_min` via `VarCf`), reporting the governing (higher) incident energy and AFB.
+  - Strict model-bound rejection (`0.208–15 kV AC`, `I_bf` limits, enclosure dims, DC buses) returning `in_ieee1584_scope = false`.
+  - **Annex D.1 (4.16 kV VCB)** and **Annex D.2 (480 V VCB)** reference tests passing in CI (`< 0.005 kA`, `< 0.01 J/cm²`, `< 2 mm`).
+  - *(Note: real-world Arc Flash label PDF export remains disabled pending qualified PE review.)*
+- **Parallel `N-1` Contingency Analysis** — branch-outage AC load flows now run across available CPU cores via `std::thread::scope` (zero extra crates, deterministic order).
+- **Zero Idle-Frame Project Cloning** — SLD canvas and Inspector only snapshot/diff `Project` during active pointer/keyboard input.
+- **`Out of date` Results Badge** — flags when Inspector/canvas edits make displayed results stale until **Run All** is executed.
+
+---
+
 ## [1.2.0] - 2026-12-22
 
 ### Safety & Trust (Phase 1)
