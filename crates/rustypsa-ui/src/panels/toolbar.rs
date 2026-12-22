@@ -31,12 +31,14 @@ pub fn draw_toolbar(app: &mut RustyPsaApp, ui: &mut Ui) {
             if ui.button("Open Project (.rpsa)...").clicked() { app.open_project_dialog(ui.ctx()); ui.close_menu(); }
             if ui.button("Save Project (Ctrl+S)").clicked() { app.save_project(ui.ctx(), false); ui.close_menu(); }
             if ui.button("Save Project As...").clicked() { app.save_project(ui.ctx(), true); ui.close_menu(); }
+            if ui.button("Import OpenDSS (.dss)...").clicked() { app.import_opendss_dialog(ui.ctx()); ui.close_menu(); }
             ui.separator();
             ui.label(RichText::new("TEMPLATES").small().strong().color(p.text_muted));
             if ui.button("Industrial Plant (132/11/0.4 kV)").clicked() { app.load_preset(0); ui.close_menu(); }
             if ui.button("IEEE 9-Bus (WSCC 230 kV)").clicked() { app.load_preset(1); ui.close_menu(); }
             if ui.button("IEEE 14-Bus Benchmark").clicked() { app.load_preset(2); ui.close_menu(); }
-            if ui.button("IEEE 5-Bus Benchmark").clicked() { app.load_preset(3); ui.close_menu(); }
+            if ui.button("IEEE 30-Bus Benchmark").clicked() { app.load_preset(3); ui.close_menu(); }
+            if ui.button("IEEE 5-Bus Benchmark").clicked() { app.load_preset(4); ui.close_menu(); }
         });
 
         ui.menu_button("Edit", |ui| {
@@ -101,6 +103,7 @@ pub fn draw_toolbar(app: &mut RustyPsaApp, ui: &mut Ui) {
         });
 
         ui.menu_button("Help", |ui| {
+            if ui.button("Check for Updates...").clicked() { app.check_for_updates(ui.ctx()); ui.close_menu(); }
             if ui.button("Replay Startup Animation").clicked() { app.splash.replay(); ui.close_menu(); }
             ui.separator();
             ui.label(format!("{APP_NAME} v{APP_VERSION}"));

@@ -31,19 +31,21 @@ Most commercial Power System Analysis tools (ETAP, SKM, EasyPower) are expensive
 - **Short-Circuit Dashboard** & **Arc Flash Dashboard** (dedicated gauges & clickable top-hazard buses).
 - **Solver Cross-Check** (`Newton-Raphson` vs `Gauss-Seidel` parity scatter plot + `ΔV` gap chart).
 
-### 21 Analysis, Design & Planning Modules (v1.0.0)
+### 21 Analysis, Design & Planning Modules (v1.1.0)
 | Category | Modules & Standards |
 |---|---|
 | **Power Flow** | Balanced AC **Newton-Raphson** & **Gauss-Seidel**, Unbalanced 3-Phase Summary, **N-1 Contingency**, **24-Hour Time Series**, **Optimal Power Flow (OPF)**, **Monte Carlo Probabilistic LF**, **WLS State Estimation** |
-| **Faults & Protection** | **IEC 60909 / ANSI C37** (`3φ`, `SLG`, `LL`, `LLG`, `Rf/Xf`, Max/Min), **Breaking Currents** (`Ib`, `Tau`, `iDC`, `DC%`, `Ib asym`), **Breaker Duty Checks**, **TCC / Overcurrent (50/51)**, **Distance (21)**, **Differential (87T)**, **CT Sizing (5P20)** |
+| **Faults & Protection** | **IEC 60909 / ANSI C37** (`3φ`, `SLG`, `LL`, `LLG`, `Rf/Xf`, Max/Min), **Breaking Currents** (`Ib`, `Tau`, `iDC`, `DC%`, `Ib asym`), **Breaker Duty Checks**, **TCC / Overcurrent (50/51) + CTI Coordination Margin**, **Distance (21)**, **Differential (87T)**, **CT Sizing (5P20)** |
 | **Safety** | **AC Arc Flash (IEEE 1584-2018)** + **Printable NFPA 70E Labels PDF**, **Grounding Grid (IEEE 80)**, **DC Short Circuit (IEC 61660) & DC Arc Flash**, **Lightning Risk (IEC 62305)** |
 | **Stability & Dynamics** | **P-V Voltage Stability Curves**, **Motor Starting (DOL)**, **Transient Stability (RK4)**, **Eigenvalue Analysis**, **Frequency Stability & UFLS** |
 | **Power Quality** | **Harmonics (IEEE 519)**, **Passive Filter Design**, **Flicker / Unbalance / PF Capacitor Sizing** |
 | **Design, Planning & Ops** | **Cable Sizing (IEC 60364)**, **Line Constants & Sag/Tension**, **Load List**, **Grid Code / SCR**, **Data Center Screening**, **BESS / STATCOM**, **Export Availability**, **Reliability (`SAIFI/SAIDI`)**, **5-Year Load Forecast**, **CO₂ Emissions & Unit Commitment**, **Scenario Pin Baseline & CSV Export** |
 
-### Built-In Equipment Libraries & IEEE Benchmarks
+### Built-In Equipment Libraries, OpenDSS Import & IEEE Benchmarks
+- **OpenDSS `.dss` Importer** (`File -> Import OpenDSS (.dss)...`) parsing `Circuit`, `Transformer`, `Line`, `Load`, and `Generator` scripts directly into an auto-laid-out SLD.
+- **In-App Update Checker** (`Help -> Check for Updates...`) comparing against the latest GitHub Release.
 - Verified **IEC/ANSI Equipment Library** modal (Cu/Al XLPE Cables, 1–100 MVA Transformers, 10–80 kA Circuit Breakers).
-- Ready-to-run templates: **Industrial Plant (132/11/0.4 kV)**, **IEEE 5-Bus**, **IEEE 9-Bus (WSCC)**, and **IEEE 14-Bus**.
+- Ready-to-run templates: **Industrial Plant (132/11/0.4 kV)**, **IEEE 5-Bus**, **IEEE 9-Bus (WSCC)**, **IEEE 14-Bus**, and **IEEE 30-Bus**.
 
 ### Publication-Grade Reports
 - **Modern PDF Report (`.pdf`)** — dark cover page with **Overall Score Gauge** & **6-Study Scorecard Strip**, Executive Summary 2×4 KPI cards, **full vector Single-Line Diagram (SLD)**, **4-panel Engineering Charts** (Voltage Profile with `0.95–1.05` band, Short Circuit grouped bars, Arc Flash energy, 24h Time Series), and full detailed tables.

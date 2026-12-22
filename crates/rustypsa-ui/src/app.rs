@@ -1,6 +1,7 @@
 use rustypsa_core::{
-    preset_ieee_14_bus, preset_ieee_5_bus, preset_ieee_9_bus, preset_industrial_plant,
-    BREAKER_RATINGS_KA, CABLE_LIBRARY, Project, ShortCircuitCase, Standard, TRANSFORMER_LIBRARY,
+    import_opendss, preset_ieee_14_bus, preset_ieee_30_bus, preset_ieee_5_bus, preset_ieee_9_bus,
+    preset_industrial_plant, BREAKER_RATINGS_KA, CABLE_LIBRARY, Project, ShortCircuitCase,
+    Standard, TRANSFORMER_LIBRARY,
 };
 use rustypsa_solver::{
     compute_network_health_full, run_advanced, run_arc_flash, run_cable_sizing, run_contingency,
@@ -329,6 +330,7 @@ impl RustyPsaApp {
             0 => preset_industrial_plant(),
             1 => preset_ieee_9_bus(),
             2 => preset_ieee_14_bus(),
+            3 => preset_ieee_30_bus(),
             _ => preset_ieee_5_bus(),
         };
         self.current_file = None;
@@ -529,6 +531,99 @@ impl RustyPsaApp {
                     self.last_error = Some(format!("PDF export failed: {e}"));
                     self.toast(ctx, format!("PDF ERROR: {e}"));
                 }
+            }
+        }
+    }
+
+    pub fn import_opendss_dialog(&mut self, ctx: &egui::Context) {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("OpenDSS Script (*.dss)", &["dss"])
+            .pick_file()
+        {
+            match std::fs::read_to_string(&path) {
+                Ok(text) => {
+                    let stem = path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("Imported OpenDSS");
+                    match import_opendss(&text, stem) {
+                        Ok(proj) => {
+                            let nb = proj.buses.len();
+                            let nbr = proj.branches.len();
+                            self.project = proj;
+                            self.current_file = None;
+                            self.dirty = true;
+                            self.undo_stack.clear();
+                            self.redo_stack.clear();
+                            self.selection = Selection::None;
+                            self.request_fit = true;
+                            self.log(format!("Imported OpenDSS '{}': {nb} buses, {nbr} branches.", path.display()));
+                            self.toast(ctx, format!("Imported OpenDSS ({nb} buses, {nbr} branches)"));
+                            self.run_all_analyses();
+                        }
+                        Err(e) => {
+                            self.last_error = Some(format!("OpenDSS import error: {e}"));
+                            self.toast(ctx, format!("OpenDSS ERROR: {e}"));
+                        }
+                    }
+                }
+                Err(e) => {
+                    self.last_error = Some(format!("Failed to read .dss file: {e}"));
+                    self.toast(ctx, format!("File read ERROR: {e}"));
+                }
+            }
+        }
+    }
+
+    pub fn check_for_updates(&mut self, ctx: &egui::Context) {
+        let current = rustypsa_core::APP_VERSION;
+        let url = "https://api.github.com/repos/aswathcp/RustyPSA/releases/latest";
+        let out = if cfg!(target_os = "windows") {
+            std::process::Command::new("powershell")
+                .args([
+                    "-NoProfile",
+                    "-Command",
+                    &format!(
+                        "try {{ (Invoke-RestMethod -Uri '{url}' -Headers @{{'User-Agent'='RustyPSA'}} -TimeoutSec 6).tag_name }} catch {{ '' }}"
+                    ),
+                ])
+                .output()
+        } else {
+            std::process::Command::new("curl")
+                .args(["-fsSL", "--max-time", "6", "-H", "User-Agent: RustyPSA", url])
+                .output()
+        };
+
+        let latest_tag = match out {
+            Ok(o) if o.status.success() => {
+                let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                if s.starts_with('{') {
+                    // Extract "tag_name":"vX.Y.Z" without extra JSON parsing boilerplate
+                    s.split("\"tag_name\"")
+                        .nth(1)
+                        .and_then(|r| r.split('"').nth(2))
+                        .unwrap_or("")
+                        .to_string()
+                } else {
+                    s
+                }
+            }
+            _ => String::new(),
+        };
+
+        if latest_tag.is_empty() {
+            self.toast(ctx, "Could not reach GitHub Releases. Check your connection.");
+            self.log("Update check: unable to reach GitHub API.");
+        } else {
+            let clean = latest_tag.trim_start_matches('v');
+            if clean == current {
+                self.toast(ctx, format!("RustyPSA v{current} is up to date!"));
+                self.log(format!("Update check: running latest version v{current}."));
+            } else {
+                self.toast(ctx, format!("New release available: {latest_tag} (current v{current})"));
+                self.log(format!(
+                    "Update available: {latest_tag} — https://github.com/aswathcp/RustyPSA/releases/latest"
+                ));
             }
         }
     }

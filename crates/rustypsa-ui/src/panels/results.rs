@@ -293,6 +293,27 @@ pub fn draw_results(app: &mut RustyPsaApp, ui: &mut Ui) {
                             ui.end_row();
                         }
                     });
+                    if !tcc.cti_checks.is_empty() {
+                        ui.add_space(8.0);
+                        ui.label(RichText::new("Coordination Margin (CTI) Check (Target >= 250 ms)").strong().color(p.accent_alt));
+                        egui::Grid::new("tcc_cti_tbl").striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+                            for hdr in ["Downstream", "Upstream", "Ref Fault (A)", "t_down (s)", "t_up (s)", "CTI (ms)", "Status"] {
+                                ui.label(RichText::new(hdr).strong().color(p.text_muted));
+                            }
+                            ui.end_row();
+                            for c in &tcc.cti_checks {
+                                ui.label(&c.downstream);
+                                ui.label(&c.upstream);
+                                ui.monospace(format!("{:.0}", c.ref_fault_a));
+                                ui.monospace(format!("{:.3}", c.t_down_s));
+                                ui.monospace(format!("{:.3}", c.t_up_s));
+                                ui.monospace(format!("{:.0}", c.cti_ms));
+                                let col = if c.status.starts_with("OK") { p.ok } else if c.status == "MARGINAL" { p.warn } else { p.danger };
+                                ui.label(RichText::new(&c.status).strong().color(col));
+                                ui.end_row();
+                            }
+                        });
+                    }
                 }
             }
         }

@@ -316,3 +316,118 @@ pub fn preset_ieee_14_bus() -> Project {
     }
     p
 }
+
+/// Classic IEEE 30-Bus Transmission Benchmark (132 / 33 / 11 kV, 100 MVA base).
+pub fn preset_ieee_30_bus() -> Project {
+    let mut p = Project::new(
+        "IEEE 30-Bus Benchmark",
+        "Standard IEEE 30-bus transmission test system (132/33/11 kV, 100 MVA base).",
+    );
+    p.settings.frequency_hz = 60.0;
+    p.settings.base_mva = 100.0;
+    p.settings.standard = Standard::IEEE;
+
+    let mut ids = Vec::with_capacity(30);
+    for i in 1..=30 {
+        let (kv, bt, vset) = match i {
+            1 => (132.0, BusType::Slack, 1.06),
+            2 => (132.0, BusType::PV, 1.043),
+            5 => (132.0, BusType::PV, 1.01),
+            8 => (132.0, BusType::PV, 1.01),
+            11 => (11.0, BusType::PV, 1.082),
+            13 => (11.0, BusType::PV, 1.071),
+            1..=8 | 28 => (132.0, BusType::PQ, 1.0),
+            9..=10 | 12 | 14..=30 => (33.0, BusType::PQ, 1.0),
+            _ => (33.0, BusType::PQ, 1.0),
+        };
+        let row = ((i - 1) / 6) as f32;
+        let col = ((i - 1) % 6) as f32;
+        let x = (col - 2.5) * 210.0;
+        let y = (row - 2.0) * 140.0;
+        let id = p.add_bus(format!("Bus {i}"), kv, bt, x, y);
+        if let Some(b) = p.find_bus_mut(id) {
+            b.v_set_pu = vset;
+        }
+        ids.push(id);
+    }
+
+    let gens = [
+        ("G1 Slack", 0, 260.2, 320.0, 1.06),
+        ("G2 Unit", 1, 40.0, 100.0, 1.043),
+        ("G5 Unit", 4, 0.0, 60.0, 1.01),
+        ("G8 Unit", 7, 0.0, 60.0, 1.01),
+        ("G11 Cond", 10, 0.0, 40.0, 1.082),
+        ("G13 Cond", 12, 0.0, 40.0, 1.071),
+    ];
+    for (nm, idx, pmw, mva, vset) in gens {
+        let id = p.alloc_id();
+        p.generators.push(Generator::new(id, nm, ids[idx], pmw, mva, vset));
+    }
+
+    let branches: &[(usize, usize, f64, f64, f64, bool)] = &[
+        (0, 1, 0.0192, 0.0575, 0.0528, false),
+        (0, 2, 0.0452, 0.1652, 0.0408, false),
+        (1, 3, 0.0570, 0.1737, 0.0368, false),
+        (2, 3, 0.0132, 0.0379, 0.0084, false),
+        (1, 4, 0.0472, 0.1983, 0.0418, false),
+        (1, 5, 0.0581, 0.1763, 0.0374, false),
+        (3, 5, 0.0119, 0.0414, 0.0090, false),
+        (4, 6, 0.0460, 0.1160, 0.0204, false),
+        (5, 6, 0.0267, 0.0820, 0.0170, false),
+        (5, 7, 0.0120, 0.0420, 0.0090, false),
+        (5, 8, 0.0, 0.2080, 0.0, true),
+        (5, 9, 0.0, 0.5560, 0.0, true),
+        (8, 10, 0.0, 0.2080, 0.0, true),
+        (8, 9, 0.0, 0.1100, 0.0, false),
+        (3, 11, 0.0, 0.2560, 0.0, true),
+        (11, 12, 0.0, 0.1400, 0.0, true),
+        (11, 13, 0.1231, 0.2559, 0.0, false),
+        (11, 14, 0.0662, 0.1304, 0.0, false),
+        (11, 15, 0.0945, 0.1987, 0.0, false),
+        (13, 14, 0.2210, 0.1997, 0.0, false),
+        (15, 16, 0.0524, 0.1923, 0.0, false),
+        (14, 17, 0.1073, 0.2185, 0.0, false),
+        (17, 18, 0.0639, 0.1292, 0.0, false),
+        (18, 19, 0.0340, 0.0680, 0.0, false),
+        (9, 19, 0.0936, 0.2090, 0.0, false),
+        (9, 16, 0.0324, 0.0845, 0.0, false),
+        (9, 20, 0.0348, 0.0749, 0.0, false),
+        (9, 21, 0.0727, 0.1499, 0.0, false),
+        (20, 21, 0.0116, 0.0236, 0.0, false),
+        (14, 22, 0.1000, 0.2020, 0.0, false),
+        (21, 23, 0.1150, 0.1790, 0.0, false),
+        (22, 23, 0.1320, 0.2700, 0.0, false),
+        (23, 24, 0.1885, 0.3292, 0.0, false),
+        (24, 25, 0.2544, 0.3800, 0.0, false),
+        (24, 26, 0.1093, 0.2087, 0.0, false),
+        (27, 26, 0.0, 0.3960, 0.0, true),
+        (26, 28, 0.2198, 0.4153, 0.0, false),
+        (26, 29, 0.3202, 0.6027, 0.0, false),
+        (28, 29, 0.2399, 0.4533, 0.0, false),
+        (7, 27, 0.0636, 0.2000, 0.0428, false),
+        (5, 27, 0.0169, 0.0599, 0.0130, false),
+    ];
+    for (k, &(f, t, r, x, b, is_tx)) in branches.iter().enumerate() {
+        let id = p.alloc_id();
+        if is_tx {
+            p.branches.push(Branch::transformer(id, format!("T{}-{}", f + 1, t + 1), ids[f], ids[t], r, x, 100.0, 1.0));
+        } else {
+            p.branches.push(Branch::line(id, format!("L{}-{} ({})", f + 1, t + 1, k + 1), ids[f], ids[t], r, x, b, 130.0, 30.0));
+        }
+    }
+
+    let loads: &[(usize, f64, f64)] = &[
+        (1, 21.7, 12.7), (2, 2.4, 1.2), (3, 7.6, 1.6), (4, 94.2, 19.0),
+        (6, 22.8, 10.9), (7, 30.0, 30.0), (9, 5.8, 2.0), (11, 11.2, 7.5),
+        (13, 6.2, 1.6), (14, 8.2, 2.5), (15, 3.5, 1.8), (16, 9.0, 5.8),
+        (17, 3.2, 0.9), (18, 9.5, 3.4), (19, 2.2, 0.7), (20, 17.5, 11.2),
+        (22, 3.2, 1.6), (23, 8.7, 6.7), (25, 3.5, 2.3), (28, 2.4, 0.9),
+        (29, 10.6, 1.9),
+    ];
+    for &(idx, pmw, qmvar) in loads {
+        let id = p.alloc_id();
+        p.loads.push(Load::new(id, format!("Load {}", idx + 1), ids[idx], pmw, qmvar));
+    }
+
+    p
+}

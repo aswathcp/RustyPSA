@@ -1,6 +1,6 @@
 use rustypsa_core::{
-    preset_ieee_14_bus, preset_ieee_5_bus, preset_ieee_9_bus, preset_industrial_plant,
-    LoadFlowMethod, Standard,
+    import_opendss, preset_ieee_14_bus, preset_ieee_30_bus, preset_ieee_5_bus, preset_ieee_9_bus,
+    preset_industrial_plant, LoadFlowMethod, Standard,
 };
 use rustypsa_solver::{
     compute_network_health_full, run_advanced, run_arc_flash, run_cable_sizing, run_contingency,
@@ -39,6 +39,33 @@ fn ieee_14_bus_converges_cleanly() {
     assert!(lf.converged, "IEEE 14-bus NR did not converge");
     assert_eq!(lf.buses.len(), 14);
     assert!(lf.buses.iter().all(|b| b.v_pu > 0.85 && b.v_pu < 1.2));
+}
+
+#[test]
+fn ieee_30_bus_converges_cleanly() {
+    let p = preset_ieee_30_bus();
+    let lf = run_load_flow(&p).expect("IEEE 30-bus load flow");
+    assert!(lf.converged, "IEEE 30-bus NR did not converge");
+    assert_eq!(lf.buses.len(), 30);
+    assert!(lf.buses.iter().all(|b| b.v_pu > 0.85 && b.v_pu < 1.2));
+}
+
+#[test]
+fn opendss_import_parses_and_solves() {
+    let dss = r#"
+        Clear
+        Set DefaultBaseFrequency=50
+        New Circuit.TestGrid basekv=132 pu=1.02 mvasc3=2500 bus1=Grid132
+        New Transformer.T1 buses=[Grid132, MV11] kvs=[132, 11] kvas=[25000, 25000] XHL=10 %R=0.5
+        New Line.L1 bus1=MV11 bus2=Sub11 length=2.0 r1=0.12 x1=0.25 normamps=400
+        New Load.Ld1 bus1=Sub11 kv=11 kW=4500 pf=0.9
+    "#;
+    let p = import_opendss(dss, "Test DSS").expect("OpenDSS import");
+    assert_eq!(p.buses.len(), 3);
+    assert_eq!(p.branches.len(), 2);
+    assert_eq!(p.loads.len(), 1);
+    let lf = run_load_flow(&p).expect("DSS load flow");
+    assert!(lf.converged, "Imported OpenDSS circuit should converge");
 }
 
 #[test]

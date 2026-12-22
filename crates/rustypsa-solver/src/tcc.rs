@@ -23,8 +23,20 @@ pub struct RelayEvalResult {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TccCtiCheck {
+    pub downstream: String,
+    pub upstream: String,
+    pub ref_fault_a: f64,
+    pub t_down_s: f64,
+    pub t_up_s: f64,
+    pub cti_ms: f64,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TccResult {
     pub relays: Vec<RelayEvalResult>,
+    pub cti_checks: Vec<TccCtiCheck>,
 }
 
 /// Evaluate IEC 60255 / IEEE C37.112 inverse-time overcurrent relay operating time.
@@ -81,5 +93,35 @@ pub fn run_tcc(project: &Project, sc: Option<&ShortCircuitResult>) -> TccResult 
             curve_points: pts,
         });
     }
-    TccResult { relays }
+
+    // Compute Coordination Time Interval (CTI) margins between adjacent relays sorted by trip speed
+    let mut cti_checks = Vec::new();
+    let mut sorted = relays.clone();
+    sorted.sort_by(|a, b| a.trip_time_s.partial_cmp(&b.trip_time_s).unwrap_or(std::cmp::Ordering::Equal));
+    for pair in sorted.windows(2) {
+        let down = &pair[0];
+        let up = &pair[1];
+        let ref_i = down.fault_current_a.min(up.fault_current_a).max(down.pickup_a.max(up.pickup_a) * 2.0);
+        let t_down = relay_trip_time(down.curve, ref_i, down.pickup_a, down.tds, 0.0);
+        let t_up = relay_trip_time(up.curve, ref_i, up.pickup_a, up.tds, 0.0);
+        let cti_ms = (t_up - t_down) * 1000.0;
+        let status = if cti_ms >= 250.0 {
+            "OK (>= 250 ms)".to_string()
+        } else if cti_ms >= 150.0 {
+            "MARGINAL".to_string()
+        } else {
+            "MISCOORD".to_string()
+        };
+        cti_checks.push(TccCtiCheck {
+            downstream: down.name.clone(),
+            upstream: up.name.clone(),
+            ref_fault_a: ref_i,
+            t_down_s: t_down,
+            t_up_s: t_up,
+            cti_ms,
+            status,
+        });
+    }
+
+    TccResult { relays, cti_checks }
 }
