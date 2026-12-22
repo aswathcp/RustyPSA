@@ -52,6 +52,12 @@ pub fn build_ybus(project: &Project, index: &NetworkIndex) -> Result<Vec<Complex
         }
         let i = index.idx(br.from_bus)?;
         let j = index.idx(br.to_bus)?;
+        // Separate AC and DC networks: do not couple BusSystem::DC buses into the AC Y-bus
+        if project.buses[i].system == rustypsa_core::BusSystem::DC
+            || project.buses[j].system == rustypsa_core::BusSystem::DC
+        {
+            continue;
+        }
         let z = Complex64::new(br.r_pu, br.x_pu);
         if z.norm() < 1e-12 {
             continue;

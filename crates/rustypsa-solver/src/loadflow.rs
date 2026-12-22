@@ -79,9 +79,12 @@ pub fn run_load_flow(project: &Project) -> Result<LoadFlowResult, SolverError> {
         .ok_or(SolverError::MissingSlackBus)?;
 
     // Effective bus types and scheduled P, Q, V
+    // Decouple BusSystem::DC buses from AC NR/GS equations (held at v_set, angle 0).
     let mut bus_types: Vec<BusType> = project.buses.iter().map(|b| b.bus_type).collect();
     for (i, bt) in bus_types.iter_mut().enumerate() {
-        if i != slack_idx && *bt == BusType::Slack {
+        if project.buses[i].system == rustypsa_core::BusSystem::DC {
+            *bt = BusType::Slack;
+        } else if i != slack_idx && *bt == BusType::Slack {
             *bt = BusType::PV;
         }
     }

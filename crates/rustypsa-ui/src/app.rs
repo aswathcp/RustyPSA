@@ -833,6 +833,7 @@ impl RustyPsaApp {
         }
     }
 
+    #[allow(dead_code)]
     pub fn export_af_labels_dialog(&mut self, ctx: &egui::Context) {
         let Some(af) = self.af_result.clone() else {
             self.toast(ctx, "Run analysis first to generate Arc Flash labels.");
@@ -894,7 +895,18 @@ impl eframe::App for RustyPsaApp {
         egui::SidePanel::right("right_inspector")
             .resizable(true).default_width(260.0).width_range(220.0..=390.0)
             .frame(egui::Frame::NONE.fill(p.bg_panel).inner_margin(egui::Margin::same(10)).stroke(egui::Stroke::new(1.0_f32, p.border)))
-            .show(ctx, |ui| panels::inspector::draw_inspector(self, ui));
+            .show(ctx, |ui| {
+                let before_insp = self.project.clone();
+                let before_json = serde_json::to_string(&before_insp).unwrap_or_default();
+                panels::inspector::draw_inspector(self, ui);
+                let after_json = serde_json::to_string(&self.project).unwrap_or_default();
+                if before_json != after_json {
+                    self.undo_stack.push(before_insp);
+                    if self.undo_stack.len() > 40 { self.undo_stack.remove(0); }
+                    self.redo_stack.clear();
+                    self.dirty = true;
+                }
+            });
 
         egui::TopBottomPanel::bottom("bottom_results")
             .resizable(true).default_height(265.0).height_range(140.0..=520.0)

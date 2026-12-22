@@ -829,6 +829,7 @@ fn pdf_escape(s: &str) -> String {
 }
 
 /// Export printable NFPA 70E Arc Flash Warning/Danger Labels (2x2 sticker grid per A4 page).
+#[allow(dead_code)]
 pub fn export_arc_flash_labels_pdf(path: &Path, project: &Project, af: &ArcFlashResult) -> Result<(), String> {
     let page_w = 595.0_f32;
     let page_h = 842.0_f32;
