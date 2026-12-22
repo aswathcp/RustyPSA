@@ -329,6 +329,8 @@ impl RustyPsaApp {
         self.canvas.pan = egui::Vec2::ZERO;
         self.canvas.zoom = 1.0;
         self.active_tab = ResultTab::LoadFlow;
+        self.params_dialog_open = false;
+        self.new_dialog.open = false;
         self.log_lines.clear();
         self.request_fit = true;
     }

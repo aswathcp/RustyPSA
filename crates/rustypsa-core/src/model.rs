@@ -891,13 +891,32 @@ impl Project {
         Ok(serde_json::to_string_pretty(&file)?)
     }
 
+    /// Ensure `next_id` is strictly greater than every existing element ID.
+    pub fn ensure_next_id(&mut self) {
+        let mut max_id = 0_u64;
+        for b in &self.buses { max_id = max_id.max(b.id); }
+        for br in &self.branches { max_id = max_id.max(br.id); }
+        for g in &self.generators { max_id = max_id.max(g.id); }
+        for l in &self.loads { max_id = max_id.max(l.id); }
+        for m in &self.motors { max_id = max_id.max(m.id); }
+        for r in &self.relays { max_id = max_id.max(r.id); }
+        if self.next_id <= max_id {
+            self.next_id = max_id + 1;
+        }
+    }
+
     /// Load either a versioned `.rpsa` envelope OR legacy raw Project JSON.
     pub fn from_json_str(data: &str) -> Result<Self, CoreError> {
-        if let Ok(env) = serde_json::from_str::<RpsaFile>(data) {
+        let mut proj = if let Ok(env) = serde_json::from_str::<RpsaFile>(data) {
             if env.magic == RPSA_MAGIC {
-                return Ok(env.project);
+                env.project
+            } else {
+                serde_json::from_str(data)?
             }
-        }
-        Ok(serde_json::from_str(data)?)
+        } else {
+            serde_json::from_str(data)?
+        };
+        proj.ensure_next_id();
+        Ok(proj)
     }
 }

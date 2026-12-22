@@ -165,4 +165,10 @@ fn industrial_plant_full_suite() {
     assert!(rpsa.contains("RUSTYPSA"));
     let loaded = rustypsa_core::Project::from_json_str(&rpsa).expect("Deserialize .rpsa");
     assert_eq!(loaded.buses.len(), p.buses.len());
+
+    // Ensure next_id never collides after loading a file with stale next_id
+    let stale_json = rpsa.replace(&format!("\"next_id\": {}", p.buses.len() + p.branches.len() + p.generators.len() + p.loads.len() + p.motors.len() + p.relays.len() + 1), "\"next_id\": 1");
+    let mut fixed = rustypsa_core::Project::from_json_str(&stale_json).expect("Deserialize stale .rpsa");
+    let new_bus_id = fixed.add_bus("Extra Bus", 11.0, rustypsa_core::BusType::PQ, 0.0, 0.0);
+    assert_eq!(fixed.buses.iter().filter(|b| b.id == new_bus_id).count(), 1);
 }
