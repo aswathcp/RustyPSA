@@ -170,9 +170,12 @@ pub fn draw_toolbar(app: &mut RustyPsaApp, ui: &mut Ui) {
             });
 
         let run_btn = egui::Button::new(RichText::new("Run All").strong().color(p.accent_text)).fill(p.accent).small();
-        if ui.add(run_btn).on_hover_text("Run all 18+ analysis engines").clicked() {
+        if ui.add(run_btn).on_hover_text("Run all analysis engines").clicked() {
             app.trigger_sim_animation(ui.ctx());
             app.run_all_analyses();
+        }
+        if app.results_stale {
+            ui.label(RichText::new("Out of date").small().strong().color(p.warn));
         }
         if ui.small_button("Params").on_hover_text("Configure study parameters").clicked() { app.params_dialog_open = true; }
         if ui.small_button("Library").on_hover_text("Verified IEC/ANSI equipment library").clicked() { app.library_open = !app.library_open; }

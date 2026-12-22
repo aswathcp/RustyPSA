@@ -190,6 +190,7 @@ pub struct RustyPsaApp {
     pub update_dialog_open: bool,
     pub update_state: std::sync::Arc<std::sync::Mutex<UpdateStatus>>,
     pub confirm_close_open: bool,
+    pub results_stale: bool,
 }
 
 impl RustyPsaApp {
@@ -254,6 +255,7 @@ impl RustyPsaApp {
             update_dialog_open: false,
             update_state: std::sync::Arc::new(std::sync::Mutex::new(UpdateStatus::Idle)),
             confirm_close_open: false,
+            results_stale: false,
         };
         app.log(format!(
             "{} v{} initialized ({} analysis modules ready).",
@@ -410,6 +412,7 @@ impl RustyPsaApp {
 
     pub fn run_all_analyses(&mut self) {
         self.clear_all_results();
+        self.results_stale = false;
         if self.project.buses.is_empty() { return; }
 
         match run_load_flow(&self.project) {
@@ -896,15 +899,22 @@ impl eframe::App for RustyPsaApp {
             .resizable(true).default_width(260.0).width_range(220.0..=390.0)
             .frame(egui::Frame::NONE.fill(p.bg_panel).inner_margin(egui::Margin::same(10)).stroke(egui::Stroke::new(1.0_f32, p.border)))
             .show(ctx, |ui| {
-                let before_insp = self.project.clone();
-                let before_json = serde_json::to_string(&before_insp).unwrap_or_default();
-                panels::inspector::draw_inspector(self, ui);
-                let after_json = serde_json::to_string(&self.project).unwrap_or_default();
-                if before_json != after_json {
-                    self.undo_stack.push(before_insp);
-                    if self.undo_stack.len() > 40 { self.undo_stack.remove(0); }
-                    self.redo_stack.clear();
-                    self.dirty = true;
+                // Only snapshot/diff project when user is actively interacting (zero idle-frame cost!)
+                let active_input = ui.input(|i| i.pointer.any_down() || i.pointer.any_released() || !i.events.is_empty());
+                if active_input {
+                    let before_insp = self.project.clone();
+                    let before_json = serde_json::to_string(&before_insp).unwrap_or_default();
+                    panels::inspector::draw_inspector(self, ui);
+                    let after_json = serde_json::to_string(&self.project).unwrap_or_default();
+                    if before_json != after_json {
+                        self.undo_stack.push(before_insp);
+                        if self.undo_stack.len() > 40 { self.undo_stack.remove(0); }
+                        self.redo_stack.clear();
+                        self.dirty = true;
+                        self.results_stale = true;
+                    }
+                } else {
+                    panels::inspector::draw_inspector(self, ui);
                 }
             });
 
@@ -918,12 +928,17 @@ impl eframe::App for RustyPsaApp {
                 self.canvas.fit_to_project(&self.project, ui.available_size());
                 self.request_fit = false;
             }
-            let before = self.project.clone();
+            // Only clone project snapshot when pointer/key input is active (eliminates idle-frame clones!)
+            let active_input = ui.input(|i| i.pointer.any_down() || i.pointer.any_released() || i.pointer.any_pressed());
+            let before = if active_input { Some(self.project.clone()) } else { None };
             let modified = self.canvas.draw(ui, &mut self.project, &mut self.selection, self.lf_result.as_ref(), self.sc_result.as_ref(), self.af_result.as_ref(), p);
             if modified {
-                self.undo_stack.push(before);
-                if self.undo_stack.len() > 40 { self.undo_stack.remove(0); }
+                if let Some(prev) = before {
+                    self.undo_stack.push(prev);
+                    if self.undo_stack.len() > 40 { self.undo_stack.remove(0); }
+                }
                 self.dirty = true;
+                self.results_stale = true;
                 self.run_all_analyses();
             }
         });

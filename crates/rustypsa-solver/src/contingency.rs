@@ -20,9 +20,8 @@ pub struct ContingencyResult {
 }
 
 /// Real N-1 contingency screening: disconnects each in-service branch one at a time
-/// and re-solves full AC Load Flow.
+/// and re-solves full AC Load Flow in parallel across available CPU cores.
 pub fn run_contingency(project: &Project) -> ContingencyResult {
-    let mut items = Vec::new();
     let active_ids: Vec<(ElementId, String)> = project
         .branches
         .iter()
@@ -30,9 +29,13 @@ pub fn run_contingency(project: &Project) -> ContingencyResult {
         .map(|b| (b.id, b.name.clone()))
         .collect();
 
-    for (br_id, br_name) in active_ids {
+    if active_ids.is_empty() {
+        return ContingencyResult { items: Vec::new() };
+    }
+
+    let solve_one = |(br_id, br_name): &(ElementId, String)| -> ContingencyItem {
         let mut p = project.clone();
-        if let Some(br) = p.branches.iter_mut().find(|b| b.id == br_id) {
+        if let Some(br) = p.branches.iter_mut().find(|b| b.id == *br_id) {
             br.in_service = false;
         }
         match run_load_flow(&p) {
@@ -51,29 +54,52 @@ pub fn run_contingency(project: &Project) -> ContingencyResult {
                 } else {
                     "SECURE"
                 };
-                items.push(ContingencyItem {
-                    outage_branch_id: br_id,
-                    outage_branch_name: br_name,
+                ContingencyItem {
+                    outage_branch_id: *br_id,
+                    outage_branch_name: br_name.clone(),
                     converged: lf.converged,
                     min_bus_v_pu: if min_v.is_finite() { min_v } else { 0.0 },
                     max_branch_loading_pct: max_l,
                     violations,
                     severity: severity.to_string(),
-                });
+                }
             }
-            Err(_) => {
-                items.push(ContingencyItem {
-                    outage_branch_id: br_id,
-                    outage_branch_name: br_name,
-                    converged: false,
-                    min_bus_v_pu: 0.0,
-                    max_branch_loading_pct: 0.0,
-                    violations: 1,
-                    severity: "ISLANDED".to_string(),
-                });
-            }
+            Err(_) => ContingencyItem {
+                outage_branch_id: *br_id,
+                outage_branch_name: br_name.clone(),
+                converged: false,
+                min_bus_v_pu: 0.0,
+                max_branch_loading_pct: 0.0,
+                violations: 1,
+                severity: "ISLANDED".to_string(),
+            },
         }
-    }
+    };
+
+    let n_threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(active_ids.len())
+        .max(1);
+
+    let items = if n_threads <= 1 || active_ids.len() < 4 {
+        active_ids.iter().map(solve_one).collect()
+    } else {
+        let chunk_size = active_ids.len().div_ceil(n_threads);
+        std::thread::scope(|s| {
+            let handles: Vec<_> = active_ids
+                .chunks(chunk_size)
+                .map(|chunk| s.spawn(move || chunk.iter().map(solve_one).collect::<Vec<_>>()))
+                .collect();
+            let mut out = Vec::with_capacity(active_ids.len());
+            for h in handles {
+                if let Ok(mut part) = h.join() {
+                    out.append(&mut part);
+                }
+            }
+            out
+        })
+    };
 
     ContingencyResult { items }
 }
