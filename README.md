@@ -31,15 +31,15 @@ Most commercial Power System Analysis tools (ETAP, SKM, EasyPower) are expensive
 - **Short-Circuit Dashboard** & **Arc Flash Dashboard** (dedicated gauges & clickable top-hazard buses).
 - **Solver Cross-Check** (`Newton-Raphson` vs `Gauss-Seidel` parity scatter plot + `ΔV` gap chart).
 
-### 19 Analysis & Design Modules
+### 21 Analysis, Design & Planning Modules (v1.0.0)
 | Category | Modules & Standards |
 |---|---|
-| **Power Flow** | Balanced AC **Newton-Raphson** & **Gauss-Seidel**, **N-1 Contingency**, **24-Hour Time Series** (Load/PV/BESS), **Optimal Power Flow (OPF)** |
-| **Faults & Protection** | **IEC 60909 / ANSI C37** (`3φ`, `SLG`, `LL`, `LLG`, `Rf/Xf`, Max/Min case), **Breaking Currents** (`Ib`, `Tau`, `iDC`, `DC%`, `Ib asym`), **Breaker Duty Checks**, **TCC / Overcurrent Relays (50/51)**, **Distance Protection (21)**, **CT Sizing (5P20)** |
+| **Power Flow** | Balanced AC **Newton-Raphson** & **Gauss-Seidel**, Unbalanced 3-Phase Summary, **N-1 Contingency**, **24-Hour Time Series**, **Optimal Power Flow (OPF)**, **Monte Carlo Probabilistic LF**, **WLS State Estimation** |
+| **Faults & Protection** | **IEC 60909 / ANSI C37** (`3φ`, `SLG`, `LL`, `LLG`, `Rf/Xf`, Max/Min), **Breaking Currents** (`Ib`, `Tau`, `iDC`, `DC%`, `Ib asym`), **Breaker Duty Checks**, **TCC / Overcurrent (50/51)**, **Distance (21)**, **Differential (87T)**, **CT Sizing (5P20)** |
 | **Safety** | **AC Arc Flash (IEEE 1584-2018)** + **Printable NFPA 70E Labels PDF**, **Grounding Grid (IEEE 80)**, **DC Short Circuit (IEC 61660) & DC Arc Flash**, **Lightning Risk (IEC 62305)** |
-| **Stability & Dynamics** | **P-V Voltage Stability Curves**, **Motor Starting (DOL)**, **Transient Stability (RK4 Swing Eq.)**, **Eigenvalue Small-Signal Stability** |
-| **Power Quality** | **Harmonics & Frequency Scan (IEEE 519)**, **Passive Harmonic Filter Design**, **Flicker / Unbalance / PF Capacitor Bank Sizing** |
-| **Design & Planning** | **Cable Sizing (IEC 60364 / NEC)**, **Overhead Line Constants & Sag/Tension**, **Load List / Panel Schedule**, **Grid Code & Weak Grid SCR (CIGRE TB 671)**, **Data Center Site Screening**, **BESS / STATCOM Sizing**, **Export Availability**, **Reliability (`SAIFI`, `SAIDI`, `CAIDI`, `ASAI`, `EENS`)** |
+| **Stability & Dynamics** | **P-V Voltage Stability Curves**, **Motor Starting (DOL)**, **Transient Stability (RK4)**, **Eigenvalue Analysis**, **Frequency Stability & UFLS** |
+| **Power Quality** | **Harmonics (IEEE 519)**, **Passive Filter Design**, **Flicker / Unbalance / PF Capacitor Sizing** |
+| **Design, Planning & Ops** | **Cable Sizing (IEC 60364)**, **Line Constants & Sag/Tension**, **Load List**, **Grid Code / SCR**, **Data Center Screening**, **BESS / STATCOM**, **Export Availability**, **Reliability (`SAIFI/SAIDI`)**, **5-Year Load Forecast**, **CO₂ Emissions & Unit Commitment**, **Scenario Pin Baseline & CSV Export** |
 
 ### Built-In Equipment Libraries & IEEE Benchmarks
 - Verified **IEC/ANSI Equipment Library** modal (Cu/Al XLPE Cables, 1–100 MVA Transformers, 10–80 kA Circuit Breakers).

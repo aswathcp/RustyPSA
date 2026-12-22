@@ -506,6 +506,62 @@ pub fn draw_results(app: &mut RustyPsaApp, ui: &mut Ui) {
             }
         }
 
+        ResultTab::V1Extras => {
+            // Scenario Manager (Pin Baseline & compare live!)
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Scenario Manager").strong().color(p.accent));
+                if ui.small_button("Pin Current as Baseline").clicked() {
+                    if let Some(lf) = &app.lf_result {
+                        app.pinned_baseline = Some((app.project.name.clone(), lf.total_gen_mw, lf.total_loss_mw));
+                    }
+                }
+                if app.pinned_baseline.is_some() && ui.small_button("Clear Baseline").clicked() {
+                    app.pinned_baseline = None;
+                }
+            });
+            if let (Some((bname, bgen, bloss)), Some(lf)) = (&app.pinned_baseline, &app.lf_result) {
+                ui.horizontal_wrapped(|ui| {
+                    kpi_chip(ui, "Baseline", bname, p.text_muted);
+                    kpi_chip(ui, "Delta Gen", &format!("{:+.2} MW", lf.total_gen_mw - bgen), p.accent);
+                    kpi_chip(ui, "Delta Loss", &format!("{:+.3} MW", lf.total_loss_mw - bloss), if lf.total_loss_mw <= *bloss { p.ok } else { p.warn });
+                });
+            } else {
+                ui.label(RichText::new("Click 'Pin Current as Baseline' to compare modifications against a saved scenario.").small().color(p.text_muted));
+            }
+            ui.add_space(6.0);
+
+            if let Some(v1) = &app.v1_result {
+                ui.label(RichText::new("Unit Commitment & CO2 Emissions Estimate").strong().color(p.ok));
+                ui.horizontal_wrapped(|ui| {
+                    kpi_chip(ui, "Daily Gen", &format!("{:.1} MWh/day", v1.total_gen_mwh_day), p.accent);
+                    kpi_chip(ui, "Fuel Cost", &format!("${:.0}/day", v1.fuel_cost_usd_day), p.warn);
+                    kpi_chip(ui, "CO2 / day", &format!("{:.1} t/day", v1.co2_tonnes_day), p.text);
+                    kpi_chip(ui, "CO2 / year", &format!("{:.0} t/yr", v1.co2_tonnes_yr), p.danger);
+                });
+                ui.add_space(6.0);
+                if v1.diff_87.is_empty() {
+                    ui.label(RichText::new("Differential Protection (87T): Not Applicable (no transformers in SLD).").color(p.warn));
+                } else {
+                    ui.label(RichText::new("Transformer Differential Protection (87T)").strong().color(p.accent_alt));
+                    egui::Grid::new("d87_tbl").striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+                        for h in ["Transformer", "I_HV (A)", "I_LV (A)", "Slope %", "Pickup (pu)", "Status"] {
+                            ui.label(RichText::new(h).strong().color(p.text_muted));
+                        }
+                        ui.end_row();
+                        for d in &v1.diff_87 {
+                            ui.label(&d.transformer_name);
+                            ui.monospace(format!("{:.1}", d.i_hv_a));
+                            ui.monospace(format!("{:.1}", d.i_lv_a));
+                            ui.monospace(format!("{:.0}%", d.slope_pct));
+                            ui.monospace(format!("{:.2}", d.pickup_pu));
+                            ui.label(RichText::new(&d.status).strong().color(p.ok));
+                            ui.end_row();
+                        }
+                    });
+                }
+            }
+        }
+
         ResultTab::Planning => {
             if let Some(pl) = &app.plan_result {
                 ui.label(RichText::new("Data Center Site Screening").strong().color(p.accent));

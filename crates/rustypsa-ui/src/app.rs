@@ -6,11 +6,12 @@ use rustypsa_solver::{
     compute_network_health_full, run_advanced, run_arc_flash, run_cable_sizing, run_contingency,
     run_dc_pq_rel, run_design_ext, run_eigenvalue, run_grid_code, run_grounding, run_harmonics,
     run_load_flow, run_motor_starting, run_opf, run_planning, run_pv_curve, run_short_circuit,
-    run_solver_crosscheck, run_tcc, run_time_series, run_transient_stability, AdvancedResult,
-    ArcFlashResult, CableSizingResult, ContingencyResult, CrossCheckResult, DcPqRelResult,
-    DesignExtResult, EigenvalueResult, GridCodeResult, GroundingResult, HarmonicsResult,
-    LoadFlowResult, MotorStartingResult, NetworkHealth, OpfResult, PlanningResult, PvCurveResult,
-    ShortCircuitResult, StabilityResult, TccResult, TimeSeriesResult,
+    run_solver_crosscheck, run_tcc, run_time_series, run_transient_stability, run_v1_extras,
+    AdvancedResult, ArcFlashResult, CableSizingResult, ContingencyResult, CrossCheckResult,
+    DcPqRelResult, DesignExtResult, EigenvalueResult, EmissionsResult, GridCodeResult,
+    GroundingResult, HarmonicsResult, LoadFlowResult, MotorStartingResult, NetworkHealth,
+    OpfResult, PlanningResult, PvCurveResult, ShortCircuitResult, StabilityResult, TccResult,
+    TimeSeriesResult,
 };
 
 use crate::{
@@ -42,12 +43,13 @@ pub enum ResultTab {
     DcPqRel,
     Advanced,
     Planning,
+    V1Extras,
     LoadList,
     Log,
 }
 
 impl ResultTab {
-    pub const ALL: [ResultTab; 21] = [
+    pub const ALL: [ResultTab; 22] = [
         ResultTab::LoadFlow,
         ResultTab::Contingency,
         ResultTab::TimeSeries,
@@ -67,6 +69,7 @@ impl ResultTab {
         ResultTab::DcPqRel,
         ResultTab::Advanced,
         ResultTab::Planning,
+        ResultTab::V1Extras,
         ResultTab::LoadList,
         ResultTab::Log,
     ];
@@ -92,6 +95,7 @@ impl ResultTab {
             ResultTab::DcPqRel => "DC / PQ / Rel.",
             ResultTab::Advanced => "WLS / MC / UFLS",
             ResultTab::Planning => "Planning",
+            ResultTab::V1Extras => "87T / CO2 / Scen.",
             ResultTab::LoadList => "Load List",
             ResultTab::Log => "Log",
         }
@@ -142,6 +146,8 @@ pub struct RustyPsaApp {
     pub design_result: Option<DesignExtResult>,
     pub dc_pq_rel_result: Option<DcPqRelResult>,
     pub advanced_result: Option<AdvancedResult>,
+    pub v1_result: Option<EmissionsResult>,
+    pub pinned_baseline: Option<(String, f64, f64)>, // (name, gen_mw, loss_mw)
     pub theme: ThemeKind,
     pub splash: SplashScreen,
     pub canvas: SldCanvas,
@@ -199,6 +205,8 @@ impl RustyPsaApp {
             design_result: None,
             dc_pq_rel_result: None,
             advanced_result: None,
+            v1_result: None,
+            pinned_baseline: None,
             theme,
             splash: SplashScreen::new(),
             canvas: SldCanvas::new(),
@@ -401,6 +409,7 @@ impl RustyPsaApp {
         self.design_result = Some(run_design_ext(&self.project, self.lf_result.as_ref(), self.sc_result.as_ref()));
         self.dc_pq_rel_result = Some(run_dc_pq_rel(&self.project, self.lf_result.as_ref()));
         self.advanced_result = Some(run_advanced(&self.project, self.lf_result.as_ref()));
+        self.v1_result = Some(run_v1_extras(&self.project, self.lf_result.as_ref()));
         self.health = Some(compute_network_health_full(
             &self.project,
             self.lf_result.as_ref(),
@@ -520,6 +529,37 @@ impl RustyPsaApp {
                     self.last_error = Some(format!("PDF export failed: {e}"));
                     self.toast(ctx, format!("PDF ERROR: {e}"));
                 }
+            }
+        }
+    }
+
+    pub fn export_csv_dialog(&mut self, ctx: &egui::Context) {
+        let Some(lf) = &self.lf_result else {
+            self.toast(ctx, "Run Load Flow first to export CSV.");
+            return;
+        };
+        let safe_name = sanitize_filename(&self.project.name);
+        if let Some(mut path) = rfd::FileDialog::new()
+            .set_file_name(format!("{safe_name}_buses.csv"))
+            .add_filter("CSV (*.csv)", &["csv"])
+            .save_file()
+        {
+            if path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase() != "csv" {
+                path.set_extension("csv");
+            }
+            let mut csv = String::from("Bus,Type,Nominal_kV,V_pu,V_kV,Angle_deg,P_gen_MW,Q_gen_Mvar,P_load_MW,Q_load_Mvar\n");
+            for b in &lf.buses {
+                csv.push_str(&format!(
+                    "\"{}\",{},{:.3},{:.5},{:.3},{:.3},{:.3},{:.3},{:.3},{:.3}\n",
+                    b.bus_name, b.bus_type.short(), b.nominal_kv, b.v_pu, b.v_kv, b.angle_deg, b.p_gen_mw, b.q_gen_mvar, b.p_load_mw, b.q_load_mvar
+                ));
+            }
+            match std::fs::write(&path, csv) {
+                Ok(()) => {
+                    self.log(format!("Exported CSV: {}", path.display()));
+                    self.toast(ctx, "CSV bus table exported!");
+                }
+                Err(e) => self.toast(ctx, format!("CSV ERROR: {e}")),
             }
         }
     }

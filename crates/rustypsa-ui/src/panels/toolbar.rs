@@ -82,6 +82,7 @@ pub fn draw_toolbar(app: &mut RustyPsaApp, ui: &mut Ui) {
             if ui.button("Export Excel Report (.xlsx)...").clicked() { app.export_excel_dialog(ui.ctx()); ui.close_menu(); }
             if ui.button("Export Modern PDF Report (.pdf)...").clicked() { app.export_pdf_dialog(ui.ctx()); ui.close_menu(); }
             if ui.button("Export Arc Flash Labels (.pdf)...").clicked() { app.export_af_labels_dialog(ui.ctx()); ui.close_menu(); }
+            if ui.button("Export Bus Table (.csv)...").clicked() { app.export_csv_dialog(ui.ctx()); ui.close_menu(); }
         });
 
         ui.menu_button("Dashboards", |ui| {

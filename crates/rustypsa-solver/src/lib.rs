@@ -20,6 +20,7 @@ pub mod shortcircuit;
 pub mod stability;
 pub mod tcc;
 pub mod timeseries;
+pub mod v1_extras;
 pub mod ybus;
 
 pub use advanced::*;
@@ -43,6 +44,7 @@ pub use shortcircuit::*;
 pub use stability::*;
 pub use tcc::*;
 pub use timeseries::*;
+pub use v1_extras::*;
 
 use thiserror::Error;
 
