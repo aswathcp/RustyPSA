@@ -291,22 +291,7 @@ impl RustyPsaApp {
         ctx.request_repaint();
     }
 
-    pub fn create_blank_project(&mut self) {
-        let d = &self.new_dialog;
-        let mut p = Project::new(d.name.trim(), "Custom power system model created in RustyPSA.");
-        p.settings.author = d.author.clone();
-        p.settings.company = d.company.clone();
-        p.settings.frequency_hz = d.frequency_hz;
-        p.settings.base_mva = d.base_mva;
-        p.settings.standard = d.standard;
-        self.project = p;
-        self.current_file = None;
-        self.dirty = true;
-        self.undo_stack.clear();
-        self.redo_stack.clear();
-        self.selection = Selection::None;
-        self.canvas.set_tool(ToolMode::AddBus);
-        self.request_fit = true;
+    pub fn clear_all_results(&mut self) {
         self.lf_result = None;
         self.sc_result = None;
         self.af_result = None;
@@ -322,6 +307,45 @@ impl RustyPsaApp {
         self.opf_result = None;
         self.eigen_result = None;
         self.gc_result = None;
+        self.plan_result = None;
+        self.design_result = None;
+        self.dc_pq_rel_result = None;
+        self.advanced_result = None;
+        self.v1_result = None;
+        self.health = None;
+        self.crosscheck = None;
+        self.last_error = None;
+    }
+
+    fn reset_project_view_state(&mut self) {
+        self.clear_all_results();
+        self.pinned_baseline = None;
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        self.selection = Selection::None;
+        self.canvas.dragging_bus = None;
+        self.canvas.dragging_palette_tool = None;
+        self.canvas.pending_from_bus = None;
+        self.canvas.pan = egui::Vec2::ZERO;
+        self.canvas.zoom = 1.0;
+        self.active_tab = ResultTab::LoadFlow;
+        self.log_lines.clear();
+        self.request_fit = true;
+    }
+
+    pub fn create_blank_project(&mut self) {
+        let d = &self.new_dialog;
+        let mut p = Project::new(d.name.trim(), "Custom power system model created in RustyPSA.");
+        p.settings.author = d.author.clone();
+        p.settings.company = d.company.clone();
+        p.settings.frequency_hz = d.frequency_hz;
+        p.settings.base_mva = d.base_mva;
+        p.settings.standard = d.standard;
+        self.project = p;
+        self.current_file = None;
+        self.dirty = true;
+        self.reset_project_view_state();
+        self.canvas.set_tool(ToolMode::AddBus);
         self.log(format!("Created blank project '{}'. Click or drag elements onto the canvas.", self.project.name));
     }
 
@@ -335,11 +359,8 @@ impl RustyPsaApp {
         };
         self.current_file = None;
         self.dirty = false;
-        self.undo_stack.clear();
-        self.redo_stack.clear();
-        self.selection = Selection::None;
+        self.reset_project_view_state();
         self.canvas.set_tool(ToolMode::Select);
-        self.request_fit = true;
         self.log(format!("Loaded preset: {}", self.project.name));
         self.run_all_analyses();
     }
@@ -365,7 +386,7 @@ impl RustyPsaApp {
     }
 
     pub fn run_all_analyses(&mut self) {
-        self.last_error = None;
+        self.clear_all_results();
         if self.project.buses.is_empty() { return; }
 
         match run_load_flow(&self.project) {
@@ -433,10 +454,8 @@ impl RustyPsaApp {
                     self.project = proj;
                     self.current_file = Some(path.clone());
                     self.dirty = false;
-                    self.undo_stack.clear();
-                    self.redo_stack.clear();
-                    self.selection = Selection::None;
-                    self.request_fit = true;
+                    self.reset_project_view_state();
+                    self.canvas.set_tool(ToolMode::Select);
                     self.log(format!("Opened project: {}", path.display()));
                     self.toast(ctx, format!("Opened {}", path.file_name().unwrap_or_default().to_string_lossy()));
                     self.run_all_analyses();
@@ -553,10 +572,8 @@ impl RustyPsaApp {
                             self.project = proj;
                             self.current_file = None;
                             self.dirty = true;
-                            self.undo_stack.clear();
-                            self.redo_stack.clear();
-                            self.selection = Selection::None;
-                            self.request_fit = true;
+                            self.reset_project_view_state();
+                            self.canvas.set_tool(ToolMode::Select);
                             self.log(format!("Imported OpenDSS '{}': {nb} buses, {nbr} branches.", path.display()));
                             self.toast(ctx, format!("Imported OpenDSS ({nb} buses, {nbr} branches)"));
                             self.run_all_analyses();
