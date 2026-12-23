@@ -128,6 +128,13 @@ pub fn run_harmonics(project: &Project, lf: Option<&LoadFlowResult>) -> Result<H
 
     let mut buses = Vec::with_capacity(n);
     for (i, bus) in project.buses.iter().enumerate() {
+        let bus_loads: Vec<_> = project
+            .loads
+            .iter()
+            .filter(|l| l.in_service && l.bus_id == bus.id)
+            .collect();
+        let has_custom = bus_loads.iter().any(|l| !l.harmonic_spectrum.is_empty());
+
         let p_load = lf
             .and_then(|r| r.buses.iter().find(|b| b.bus_id == bus.id))
             .map(|b| b.p_load_mw)
@@ -148,10 +155,28 @@ pub fn run_harmonics(project: &Project, lf: Option<&LoadFlowResult>) -> Result<H
 
         for (h, frac, z_diag) in &z_diag_by_h {
             let z_h = z_diag[i];
-            let i_h_pu = i_fund_pu * nl_share * frac;
+            let i_h_pu = if has_custom {
+                let mut sum_ih = 0.0_f64;
+                for l in &bus_loads {
+                    for &(ord, l_frac) in &l.harmonic_spectrum {
+                        if ord == *h {
+                            sum_ih += (l.p_mw.max(0.0) / base_mva) * l_frac;
+                        }
+                    }
+                }
+                sum_ih
+            } else {
+                i_fund_pu * nl_share * frac
+            };
             let v_h_pct = (z_h.norm() * i_h_pu * 100.0).min(25.0);
             sum_v2 += v_h_pct * v_h_pct;
-            sum_i2 += (nl_share * frac * 100.0).powi(2);
+            if has_custom {
+                if i_fund_pu > 1e-6 {
+                    sum_i2 += ((i_h_pu / i_fund_pu) * 100.0).powi(2);
+                }
+            } else {
+                sum_i2 += (nl_share * frac * 100.0).powi(2);
+            }
             spectrum.push((*h, v_h_pct));
         }
 

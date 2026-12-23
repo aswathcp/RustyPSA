@@ -670,4 +670,35 @@ fn release_1_8_and_1_9_features() {
             "Sparse complex LU diagonal mismatch at bus {i}"
         );
     }
+
+    // 4.6 User-defined harmonic source spectrum on a Load
+    let mut hp = rustypsa_core::Project::new("Harmonics Custom Test", "Custom 11th harmonic");
+    let hb = hp.add_bus("Bus 11 kV", 11.0, rustypsa_core::BusType::Slack, 0.0, 0.0);
+    let hgid = hp.alloc_id();
+    hp.generators.push(rustypsa_core::Generator::utility_grid(hgid, "Util", hb, 250.0, 0.05, 1.0));
+    let hlid = hp.alloc_id();
+    let mut hload = rustypsa_core::Load::new(hlid, "VFD", hb, 5.0, 1.0);
+    hload.harmonic_spectrum = vec![(11, 0.20)];
+    hp.loads.push(hload);
+    let lf_h = run_load_flow(&hp).expect("LF for harmonics");
+    let hres = run_harmonics(&hp, Some(&lf_h)).expect("harmonics");
+    let v5 = hres.buses[0].spectrum.iter().find(|&&(h, _)| h == 5).map(|&(_, v)| v).unwrap_or(0.0);
+    let v11 = hres.buses[0].spectrum.iter().find(|&&(h, _)| h == 11).map(|&(_, v)| v).unwrap_or(0.0);
+    assert_eq!(v5, 0.0, "Custom 11th-only harmonic load must not emit 5th harmonic");
+    assert!(v11 > 0.1, "Custom 11th harmonic voltage must be > 0.1%, got {v11}");
+
+    // Hand-calculated capacitor resonance test: S_k = 250 MVA, Q_c = 10 Mvar => h_r = sqrt(250/10) = 5.0
+    let hres_no_cap = run_harmonics(&hp, Some(&lf_h)).expect("harmonics no cap");
+    let v11_no_cap = hres_no_cap.buses[0].spectrum.iter().find(|&&(h, _)| h == 11).map(|&(_, v)| v).unwrap();
+    hp.buses[0].shunt_b_mvar = 10.0;
+    hp.loads[0].harmonic_spectrum = vec![(5, 0.10)];
+    let hres_cap = run_harmonics(&hp, Some(&lf_h)).expect("harmonics with cap");
+    let v5_cap = hres_cap.buses[0].spectrum.iter().find(|&&(h, _)| h == 5).map(|&(_, v)| v).unwrap();
+    hp.buses[0].shunt_b_mvar = 0.0;
+    let hres_no_cap_5 = run_harmonics(&hp, Some(&lf_h)).expect("harmonics no cap 5");
+    let v5_no_cap = hres_no_cap_5.buses[0].spectrum.iter().find(|&&(h, _)| h == 5).map(|&(_, v)| v).unwrap();
+    assert!(
+        v5_cap > v5_no_cap * 3.0,
+        "Tuned 5th-harmonic capacitor resonance (S_k=250, Q_c=10 => h_r=5) must amplify V5 sharply: cap={v5_cap:.2}% vs no_cap={v5_no_cap:.2}% (v11_no_cap={v11_no_cap:.2}%)"
+    );
 }

@@ -192,7 +192,7 @@ pub fn draw_results(app: &mut RustyPsaApp, ui: &mut Ui) {
                 charts::draw_arc_flash_chart(ui, af, p);
                 ui.add_space(8.0);
                 egui::Grid::new("af_tbl").striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
-                    for h in ["Bus", "kV", "Scope", "Config", "Ibf (kA)", "Iarc (kA)", "t (s)", "WD (mm)", "Energy (cal/cm²)", "AFB (mm)", "PPE"] {
+                    for h in ["Bus", "kV", "Scope", "Config", "Ibf (kA)", "Iarc (kA)", "t (s)", "t Source", "WD (mm)", "Energy (cal/cm²)", "AFB (mm)", "PPE"] {
                         ui.label(RichText::new(h).strong().color(p.text_muted));
                     }
                     ui.end_row();
@@ -210,6 +210,7 @@ pub fn draw_results(app: &mut RustyPsaApp, ui: &mut Ui) {
                         ui.monospace(format!("{:.2}", b.i_bf_ka));
                         ui.monospace(format!("{:.2}", b.i_arc_ka));
                         ui.monospace(format!("{:.2}", b.arcing_time_s));
+                        ui.label(RichText::new(if b.clearing_time_source.is_empty() { "Manual" } else { b.clearing_time_source.as_str() }).small().color(p.text_muted));
                         ui.monospace(format!("{:.0}", b.working_distance_mm));
                         let col = if !in_range {
                             p.text_muted

@@ -635,6 +635,9 @@ pub struct Load {
     pub p_mw: f64,
     pub q_mvar: f64,
     pub in_service: bool,
+    /// Optional user-defined harmonic current injections `(order h, fraction of fundamental)`.
+    #[serde(default)]
+    pub harmonic_spectrum: Vec<(usize, f64)>,
 }
 
 impl Load {
@@ -646,6 +649,7 @@ impl Load {
             p_mw,
             q_mvar,
             in_service: true,
+            harmonic_spectrum: Vec::new(),
         }
     }
 }
