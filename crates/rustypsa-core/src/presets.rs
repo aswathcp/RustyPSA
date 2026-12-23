@@ -141,11 +141,11 @@ pub fn preset_industrial_plant() -> Project {
     p.settings.standard = Standard::IEC;
     p.settings.load_flow_method = LoadFlowMethod::NewtonRaphson;
 
-    let b_grid = p.add_bus("Grid 132 kV", 132.0, BusType::Slack, -100.0, -260.0);
-    let b_mv1 = p.add_bus("MV Main 11 kV", 11.0, BusType::PQ, -260.0, 0.0);
-    let b_mv2 = p.add_bus("MV Process 11 kV", 11.0, BusType::PQ, 260.0, 0.0);
-    let b_lv1 = p.add_bus("LV MCC-1 0.4 kV", 0.4, BusType::PQ, -260.0, 260.0);
-    let b_lv2 = p.add_bus("LV MCC-2 0.4 kV", 0.4, BusType::PQ, 260.0, 260.0);
+    let b_grid = p.add_bus("Grid 132 kV", 132.0, BusType::Slack, -120.0, -300.0);
+    let b_mv1 = p.add_bus("MV Main 11 kV", 11.0, BusType::PQ, -320.0, 0.0);
+    let b_mv2 = p.add_bus("MV Process 11 kV", 11.0, BusType::PQ, 320.0, 0.0);
+    let b_lv1 = p.add_bus("LV MCC-1 0.4 kV", 0.4, BusType::PQ, -320.0, 300.0);
+    let b_lv2 = p.add_bus("LV MCC-2 0.4 kV", 0.4, BusType::PQ, 320.0, 300.0);
 
     if let Some(bus) = p.find_bus_mut(b_grid) {
         bus.v_set_pu = 1.02;
@@ -213,7 +213,7 @@ pub fn preset_industrial_plant() -> Project {
     p.relays.push(ProtectiveDevice::new(r3, "R-51 LV MCC-1", b_lv1, 1600.0, 0.10, RelayCurve::IecExtremelyInverse));
 
     // Proper AC/DC bus identification: add a 480V DC Battery/UPS bus linked to LV MCC-2
-    let b_dc = p.add_bus("UPS DC Bus 0.48 kV", 0.48, BusType::PQ, 580.0, 260.0);
+    let b_dc = p.add_bus("UPS DC Bus 0.48 kV", 0.48, BusType::PQ, 700.0, 300.0);
     if let Some(bus) = p.find_bus_mut(b_dc) {
         bus.system = crate::BusSystem::DC;
         bus.breaker_rating_ka = 35.0;
@@ -351,8 +351,8 @@ pub fn preset_ieee_30_bus() -> Project {
         };
         let row = ((i - 1) / 6) as f32;
         let col = ((i - 1) % 6) as f32;
-        let x = (col - 2.5) * 210.0;
-        let y = (row - 2.0) * 140.0;
+        let x = (col - 2.5) * 340.0;
+        let y = (row - 2.0) * 230.0;
         let id = p.add_bus(format!("Bus {i}"), kv, bt, x, y);
         if let Some(b) = p.find_bus_mut(id) {
             b.v_set_pu = vset;

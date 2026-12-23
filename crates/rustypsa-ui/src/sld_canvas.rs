@@ -634,7 +634,9 @@ impl SldCanvas {
                 let fsz = if is_pv { 9.5 } else { 13.0 };
                 painter.text(gp, Align2::CENTER_CENTER, sym, FontId::proportional(fsz * self.zoom.clamp(0.8, 1.3)), col);
             }
-            painter.text(gp + Vec2::new(0.0, -r - 8.0), Align2::CENTER_BOTTOM, &g.name, FontId::proportional(9.5), palette.text_muted);
+            if self.zoom >= 0.62 || is_sel {
+                painter.text(gp + Vec2::new(0.0, -r - 6.0), Align2::CENTER_BOTTOM, &g.name, FontId::proportional(9.5 * self.zoom.clamp(0.75, 1.1)), palette.text_muted);
+            }
         }
 
         // Draw Relays
@@ -651,7 +653,9 @@ impl SldCanvas {
             painter.rect_filled(rr, 3.0_f32, palette.bg_panel);
             painter.rect_stroke(rr, 3.0_f32, Stroke::new(1.8_f32, palette.warn), egui::StrokeKind::Inside);
             painter.text(rp, Align2::CENTER_CENTER, "51", FontId::monospace(9.5 * self.zoom.clamp(0.8, 1.2)), palette.warn);
-            painter.text(rp + Vec2::new(0.0, -sz - 6.0), Align2::CENTER_BOTTOM, &rl.name, FontId::proportional(9.0), palette.text_muted);
+            if self.zoom >= 0.62 || is_sel {
+                painter.text(rp + Vec2::new(0.0, -sz - 6.0), Align2::CENTER_BOTTOM, &rl.name, FontId::proportional(9.0 * self.zoom.clamp(0.75, 1.1)), palette.text_muted);
+            }
         }
 
         // Draw Loads
@@ -663,7 +667,9 @@ impl SldCanvas {
             let s = 9.0_f32 * self.zoom;
             let tri = vec![lp + Vec2::new(-s, -s * 0.4), lp + Vec2::new(s, -s * 0.4), lp + Vec2::new(0.0, s)];
             painter.add(egui::Shape::convex_polygon(tri, palette.phase_b, if is_sel { Stroke::new(2.0_f32, palette.accent) } else { Stroke::NONE }));
-            painter.text(lp + Vec2::new(0.0, s + 9.0), Align2::CENTER_TOP, format!("{:.1}MW", l.p_mw), FontId::monospace(9.0), palette.text_muted);
+            if self.zoom >= 0.62 || is_sel {
+                painter.text(lp + Vec2::new(0.0, s + 6.0), Align2::CENTER_TOP, format!("{:.1}MW", l.p_mw), FontId::monospace(9.0 * self.zoom.clamp(0.75, 1.1)), palette.text_muted);
+            }
         }
 
         // Draw Motors
@@ -679,7 +685,9 @@ impl SldCanvas {
             painter.circle_filled(mp, r, palette.bg_panel);
             painter.circle_stroke(mp, r, Stroke::new(2.0_f32, palette.accent_alt));
             painter.text(mp, Align2::CENTER_CENTER, "M", FontId::proportional(11.5 * self.zoom.clamp(0.8, 1.3)), palette.accent_alt);
-            painter.text(mp + Vec2::new(0.0, r + 9.0), Align2::CENTER_TOP, format!("{:.0}kW", m.rated_kw), FontId::monospace(9.0), palette.text_muted);
+            if self.zoom >= 0.62 || is_sel {
+                painter.text(mp + Vec2::new(0.0, r + 6.0), Align2::CENTER_TOP, format!("{:.0}kW", m.rated_kw), FontId::monospace(9.0 * self.zoom.clamp(0.75, 1.1)), palette.text_muted);
+            }
         }
 
         // Draw Buses
@@ -734,28 +742,71 @@ impl SldCanvas {
             }
             painter.rect_filled(bar_rect, 3.0_f32, if b.system == BusSystem::DC { palette.accent_alt } else { bus_col });
 
-            painter.text(bp + Vec2::new(bw * 0.5 + 8.0, 0.0), Align2::LEFT_CENTER, format!("[{}] {} ({} kV)", b.system.short(), b.name, b.nominal_kv), FontId::proportional(11.0), palette.text);
+            let show_detail = self.zoom >= 0.62 || is_sel;
+            let name_font = (11.0 * self.zoom.clamp(0.68, 1.15)).max(8.0);
+            let name_txt = if show_detail {
+                format!("[{}] {} ({} kV)", b.system.short(), b.name, b.nominal_kv)
+            } else {
+                format!("{}", b.name)
+            };
+            // Place bus label neatly just above-right of the bar to avoid colliding with neighbor badges
+            painter.text(
+                bp + Vec2::new(0.0, -bh * 0.5 - 6.0 * self.zoom.clamp(0.75, 1.1) - 4.0),
+                Align2::CENTER_BOTTOM,
+                name_txt,
+                FontId::proportional(name_font),
+                palette.text,
+            );
 
             let badge = match self.overlay {
-                OverlayMode::LoadFlow => lf.and_then(|r| r.buses.iter().find(|x| x.bus_id == b.id)).map(|x| format!("{:.3} pu ∠{:+.1}°", x.v_pu, x.angle_deg)),
-                OverlayMode::ShortCircuit => sc.and_then(|r| r.buses.iter().find(|x| x.bus_id == b.id)).map(|x| {
-                    if b.system == BusSystem::DC {
-                        "DC (no AC fault)".to_string()
-                    } else if !x.duty_pass {
-                        format!("Ik\"={:.2} kA  FAIL {:.0}%", x.ik_3ph_ka, x.duty_pct)
+                OverlayMode::LoadFlow => lf.and_then(|r| r.buses.iter().find(|x| x.bus_id == b.id)).map(|x| {
+                    if show_detail {
+                        format!("{:.3} pu ∠{:+.1}°", x.v_pu, x.angle_deg)
                     } else {
-                        format!("Ik\"={:.2} kA  SLG={:.2}", x.ik_3ph_ka, x.ik_slg_ka)
+                        format!("{:.2} pu", x.v_pu)
                     }
                 }),
-                OverlayMode::ArcFlash => af.and_then(|r| r.buses.iter().find(|x| x.bus_id == b.id)).map(|x| format!("{:.1} cal/cm² ({:.0} mm)", x.incident_energy_cal_cm2, x.arc_flash_boundary_mm)),
-                OverlayMode::Topology => Some(format!("{} • {:.0} kV", b.bus_type.short(), b.nominal_kv)),
+                OverlayMode::ShortCircuit => sc.and_then(|r| r.buses.iter().find(|x| x.bus_id == b.id)).map(|x| {
+                    if b.system == BusSystem::DC {
+                        "DC".to_string()
+                    } else if !x.duty_pass {
+                        if show_detail {
+                            format!("Ik\"={:.1} kA FAIL {:.0}%", x.ik_3ph_ka, x.duty_pct)
+                        } else {
+                            format!("{:.1}kA!", x.ik_3ph_ka)
+                        }
+                    } else if show_detail {
+                        format!("Ik\"={:.2} kA SLG={:.2}", x.ik_3ph_ka, x.ik_slg_ka)
+                    } else {
+                        format!("{:.1} kA", x.ik_3ph_ka)
+                    }
+                }),
+                OverlayMode::ArcFlash => af.and_then(|r| r.buses.iter().find(|x| x.bus_id == b.id)).map(|x| {
+                    if !x.in_ieee1584_scope {
+                        "N/A".to_string()
+                    } else if show_detail {
+                        format!("{:.1} cal ({:.0} mm)", x.incident_energy_cal_cm2, x.arc_flash_boundary_mm)
+                    } else {
+                        format!("{:.1} cal", x.incident_energy_cal_cm2)
+                    }
+                }),
+                OverlayMode::Topology => Some(if show_detail {
+                    format!("{} • {:.0} kV", b.bus_type.short(), b.nominal_kv)
+                } else {
+                    format!("{:.0}kV", b.nominal_kv)
+                }),
             };
             if let Some(txt) = badge {
-                let badge_pos = bp + Vec2::new(-bw * 0.5 - 8.0, 0.0);
-                let brect = Rect::from_min_size(Pos2::new(badge_pos.x - (txt.len() as f32 * 5.7 + 10.0), badge_pos.y - 9.0), Vec2::new(txt.len() as f32 * 5.7 + 10.0, 18.0));
+                let badge_font = (9.5 * self.zoom.clamp(0.70, 1.1)).max(7.5);
+                let char_w = badge_font * 0.62;
+                let pill_w = txt.len() as f32 * char_w + 10.0;
+                let pill_h = (badge_font + 6.0).max(13.0);
+                // Place compact result pill cleanly centered directly BELOW the bus bar
+                let pill_center = bp + Vec2::new(0.0, bh * 0.5 + pill_h * 0.5 + 4.0);
+                let brect = Rect::from_center_size(pill_center, Vec2::new(pill_w, pill_h));
                 painter.rect_filled(brect, 4.0_f32, palette.bg_panel);
                 painter.rect_stroke(brect, 4.0_f32, Stroke::new(1.0_f32, bus_col), egui::StrokeKind::Inside);
-                painter.text(brect.center(), Align2::CENTER_CENTER, txt, FontId::monospace(9.5), palette.text);
+                painter.text(brect.center(), Align2::CENTER_CENTER, txt, FontId::monospace(badge_font), palette.text);
             }
         }
 
