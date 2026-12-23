@@ -8,6 +8,7 @@ mod reports;
 mod sld_canvas;
 mod splash;
 mod theme;
+mod updater;
 
 use app::RustyPsaApp;
 
