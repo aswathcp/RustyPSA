@@ -1139,3 +1139,33 @@ fn solar_battery_converter_and_opf_cost_curves() {
     assert_eq!(rt.converters.len(), 1);
     assert_eq!(rt.converters[0].kind, ConverterKind::Rectifier);
 }
+
+#[test]
+fn matpower_import_parses_and_solves() {
+    let mpc = r#"
+function mpc = case3
+mpc.version = '2';
+mpc.baseMVA = 100;
+mpc.bus = [
+    1   3   0   0   0   0   1   1.02    0   138   1   1.05  0.95;
+    2   2   20  10  0   0   1   1.01    0   138   1   1.05  0.95;
+    3   1   80  30  0   5   1   1.00    0   138   1   1.05  0.95;
+];
+mpc.gen = [
+    1   50  0   100 -50 1.02 100 1 200 0;
+    2   40  0   100 -50 1.01 100 1 150 0;
+];
+mpc.branch = [
+    1   2   0.01  0.05  0.02  250 250 250 0    0  1;
+    2   3   0.02  0.08  0.02  250 250 250 0    0  1;
+    1   3   0.02  0.06  0.02  250 250 250 1.02 0  1;
+];
+"#;
+    let proj = rustypsa_core::import_matpower_str("case3", mpc).expect("parse MATPOWER");
+    assert_eq!(proj.buses.len(), 3);
+    assert_eq!(proj.generators.len(), 2);
+    assert_eq!(proj.branches.len(), 3);
+    let lf = run_load_flow(&proj).expect("LF converges");
+    assert!(lf.converged);
+    assert!((lf.total_load_mw - 100.0).abs() < 1e-3);
+}
