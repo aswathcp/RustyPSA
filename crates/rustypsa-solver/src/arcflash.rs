@@ -28,6 +28,9 @@ pub struct BusArcFlashResult {
     /// True only when bus is AC and all inputs satisfy IEEE 1584-2018 model bounds.
     pub in_ieee1584_scope: bool,
     pub range_note: String,
+    /// Source of clearing time `arcing_time_s` (e.g., `"Manual"` or `"Relay: <name>"`).
+    #[serde(default)]
+    pub clearing_time_source: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +67,17 @@ fn map_ec(ec: ElectrodeConfig) -> ElectrodeConfiguration {
 /// Any bus outside IEEE 1584-2018 bounds (e.g., `> 15 kV`, `< 208 V`, `DC`, or `I_bf` out of range)
 /// is explicitly flagged `in_ieee1584_scope = false` with zeroed hazard values.
 pub fn run_arc_flash(project: &Project, sc: &ShortCircuitResult) -> ArcFlashResult {
+    run_arc_flash_impl(project, sc, false)
+}
+
+/// Run IEEE 1584-2018 arc flash using clearing time derived from the fastest in-service
+/// protective relay on each bus at the arcing current (falling back to manual `arcing_time_s`
+/// when no relay is installed on that bus).
+pub fn run_arc_flash_with_relays(project: &Project, sc: &ShortCircuitResult) -> ArcFlashResult {
+    run_arc_flash_impl(project, sc, true)
+}
+
+fn run_arc_flash_impl(project: &Project, sc: &ShortCircuitResult, use_relays: bool) -> ArcFlashResult {
     // IEEE 1584-2018 uses bolted 3-phase fault current WITHOUT IEC c, K_T, or K_G factors.
     let bolted_ka = compute_bolted_3ph_faults(project).ok();
     let mut buses = Vec::with_capacity(project.buses.len());
@@ -99,6 +113,7 @@ pub fn run_arc_flash(project: &Project, sc: &ShortCircuitResult) -> ArcFlashResu
                 hazard_level: HazardLevel::Safe,
                 in_ieee1584_scope: false,
                 range_note: "IEEE 1584-2018 applies only to 3-phase AC systems 0.208–15 kV.".to_string(),
+                clearing_time_source: "Out of scope".to_string(),
             });
             continue;
         }
@@ -139,13 +154,13 @@ pub fn run_arc_flash(project: &Project, sc: &ShortCircuitResult) -> ArcFlashResu
                     hazard_level: HazardLevel::Safe,
                     in_ieee1584_scope: false,
                     range_note: e.to_string(),
+                    clearing_time_source: "Out of bounds".to_string(),
                 });
                 continue;
             }
         };
 
         let i_bf_qty = ElectricCurrent::new::<kiloampere>(i_bf_ka);
-        let t_qty = Time::new::<second>(t_s);
 
         let (ia_full_res, ia_min_res) = (
             i_arc(&cubicle, i_bf_qty, false),
@@ -171,6 +186,7 @@ pub fn run_arc_flash(project: &Project, sc: &ShortCircuitResult) -> ArcFlashResu
                     hazard_level: HazardLevel::Safe,
                     in_ieee1584_scope: false,
                     range_note: e.to_string(),
+                    clearing_time_source: "Out of range".to_string(),
                 });
                 continue;
             }
@@ -178,6 +194,30 @@ pub fn run_arc_flash(project: &Project, sc: &ShortCircuitResult) -> ArcFlashResu
 
         let i_arc_ka = ia_full.i_arc().get::<kiloampere>();
         let i_arc_min_ka = ia_min.i_arc().get::<kiloampere>();
+
+        // Derive clearing time from fastest in-service relay on this bus when enabled
+        let (eff_t_s, clearing_time_source) = if use_relays {
+            project
+                .relays
+                .iter()
+                .filter(|r| r.in_service && r.bus_id == bus.id)
+                .map(|r| {
+                    let t_r = crate::tcc::relay_trip_time(
+                        r.curve,
+                        i_arc_ka * 1000.0,
+                        r.pickup_a,
+                        r.tds,
+                        r.inst_pickup_a,
+                    );
+                    (t_r, r.name.clone())
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(t_r, nm)| (t_r.clamp(0.01, 2.0), format!("Relay: {nm}")))
+                .unwrap_or_else(|| (t_s, "Manual".to_string()))
+        } else {
+            (t_s, "Manual".to_string())
+        };
+        let t_qty = Time::new::<second>(eff_t_s);
 
         let res_full = e_afb(&cubicle, ia_full, t_qty);
         let res_min = e_afb(&cubicle, ia_min, t_qty);
@@ -212,7 +252,7 @@ pub fn run_arc_flash(project: &Project, sc: &ShortCircuitResult) -> ArcFlashResu
             i_bf_ka,
             i_arc_ka,
             i_arc_min_ka,
-            arcing_time_s: t_s,
+            arcing_time_s: eff_t_s,
             working_distance_mm: d_mm,
             incident_energy_cal_cm2: e_cal_cm2,
             arc_flash_boundary_mm: afb_mm,
@@ -220,6 +260,7 @@ pub fn run_arc_flash(project: &Project, sc: &ShortCircuitResult) -> ArcFlashResu
             hazard_level,
             in_ieee1584_scope: true,
             range_note: "IEEE 1584-2018 (MIT arcflash crate; verify with qualified PE before labeling).".to_string(),
+            clearing_time_source,
         });
     }
 

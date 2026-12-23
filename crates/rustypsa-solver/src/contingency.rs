@@ -19,23 +19,41 @@ pub struct ContingencyResult {
     pub items: Vec<ContingencyItem>,
 }
 
-/// Real N-1 contingency screening: disconnects each in-service branch one at a time
-/// and re-solves full AC Load Flow in parallel across available CPU cores.
+/// Real N-1 contingency screening: disconnects each in-service branch AND each non-sole-slack
+/// in-service generator one at a time, re-solving full AC Load Flow in parallel.
 pub fn run_contingency(project: &Project) -> ContingencyResult {
-    let active_ids: Vec<(ElementId, String)> = project
+    let mut cases: Vec<(bool, ElementId, String)> = project
         .branches
         .iter()
         .filter(|b| b.in_service)
-        .map(|b| (b.id, b.name.clone()))
+        .map(|b| (false, b.id, b.name.clone()))
         .collect();
 
-    if active_ids.is_empty() {
+    let active_gens: Vec<_> = project.generators.iter().filter(|g| g.in_service).collect();
+    if active_gens.len() > 1 {
+        for g in active_gens {
+            let is_slack_bus = project
+                .find_bus(g.bus_id)
+                .map(|b| b.bus_type == rustypsa_core::BusType::Slack)
+                .unwrap_or(false);
+            if is_slack_bus {
+                continue;
+            }
+            cases.push((true, g.id, format!("GEN: {}", g.name)));
+        }
+    }
+
+    if cases.is_empty() {
         return ContingencyResult { items: Vec::new() };
     }
 
-    let solve_one = |(br_id, br_name): &(ElementId, String)| -> ContingencyItem {
+    let solve_one = |(is_gen, elem_id, elem_name): &(bool, ElementId, String)| -> ContingencyItem {
         let mut p = project.clone();
-        if let Some(br) = p.branches.iter_mut().find(|b| b.id == *br_id) {
+        if *is_gen {
+            if let Some(g) = p.generators.iter_mut().find(|g| g.id == *elem_id) {
+                g.in_service = false;
+            }
+        } else if let Some(br) = p.branches.iter_mut().find(|b| b.id == *elem_id) {
             br.in_service = false;
         }
         match run_load_flow(&p) {
@@ -55,8 +73,8 @@ pub fn run_contingency(project: &Project) -> ContingencyResult {
                     "SECURE"
                 };
                 ContingencyItem {
-                    outage_branch_id: *br_id,
-                    outage_branch_name: br_name.clone(),
+                    outage_branch_id: *elem_id,
+                    outage_branch_name: elem_name.clone(),
                     converged: lf.converged,
                     min_bus_v_pu: if min_v.is_finite() { min_v } else { 0.0 },
                     max_branch_loading_pct: max_l,
@@ -65,8 +83,8 @@ pub fn run_contingency(project: &Project) -> ContingencyResult {
                 }
             }
             Err(_) => ContingencyItem {
-                outage_branch_id: *br_id,
-                outage_branch_name: br_name.clone(),
+                outage_branch_id: *elem_id,
+                outage_branch_name: elem_name.clone(),
                 converged: false,
                 min_bus_v_pu: 0.0,
                 max_branch_loading_pct: 0.0,
@@ -79,19 +97,19 @@ pub fn run_contingency(project: &Project) -> ContingencyResult {
     let n_threads = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(1)
-        .min(active_ids.len())
+        .min(cases.len())
         .max(1);
 
-    let items = if n_threads <= 1 || active_ids.len() < 4 {
-        active_ids.iter().map(solve_one).collect()
+    let items = if n_threads <= 1 || cases.len() < 4 {
+        cases.iter().map(solve_one).collect()
     } else {
-        let chunk_size = active_ids.len().div_ceil(n_threads);
+        let chunk_size = cases.len().div_ceil(n_threads);
         std::thread::scope(|s| {
-            let handles: Vec<_> = active_ids
+            let handles: Vec<_> = cases
                 .chunks(chunk_size)
                 .map(|chunk| s.spawn(move || chunk.iter().map(solve_one).collect::<Vec<_>>()))
                 .collect();
-            let mut out = Vec::with_capacity(active_ids.len());
+            let mut out = Vec::with_capacity(cases.len());
             for h in handles {
                 if let Ok(mut part) = h.join() {
                     out.append(&mut part);

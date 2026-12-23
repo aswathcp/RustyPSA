@@ -614,3 +614,48 @@ fn release_1_6_batch2_unbalanced_and_opendss_roundtrip() {
         "IEEE 14-bus min V changed after OpenDSS round trip: orig={min_orig:.4} pu vs rt={min_rt:.4} pu"
     );
 }
+
+#[test]
+fn release_1_8_and_1_9_features() {
+    use rustypsa_core::{Project, RelayCurve};
+    use rustypsa_solver::{relay_trip_time, run_arc_flash_with_relays};
+
+    // 3.6 Older project file round-trip: re-serializing and reloading preserves IDs and defaults
+    let orig = preset_industrial_plant();
+    let json = orig.to_rpsa_json().expect("serialize .rpsa");
+    let reloaded = Project::from_json_str(&json).expect("deserialize .rpsa");
+    assert_eq!(reloaded.buses.len(), orig.buses.len());
+    assert_eq!(reloaded.branches.len(), orig.branches.len());
+    assert_eq!(reloaded.relays.len(), orig.relays.len());
+    assert_eq!(reloaded.settings.base_mva, orig.settings.base_mva);
+
+    // 4.2 Hand-calculated IEC 60255-151 TCC curve points (TDS = 0.5, I/Ip = 5.0)
+    // SI: 0.5 * 0.14 / (5^0.02 - 1) = 2.1394 s
+    let t_si = relay_trip_time(RelayCurve::IecStandardInverse, 500.0, 100.0, 0.5, 0.0);
+    let exp_si = 0.5 * 0.14 / (5.0_f64.powf(0.02) - 1.0);
+    assert!((t_si - exp_si).abs() < 1e-4, "IEC SI expected {exp_si:.4}s, got {t_si:.4}s");
+    // VI: 0.5 * 13.5 / (5 - 1) = 1.6875 s
+    let t_vi = relay_trip_time(RelayCurve::IecVeryInverse, 500.0, 100.0, 0.5, 0.0);
+    assert!((t_vi - 1.6875).abs() < 1e-4, "IEC VI expected 1.6875s, got {t_vi:.4}s");
+    // EI: 0.5 * 80 / (25 - 1) = 1.6667 s
+    let t_ei = relay_trip_time(RelayCurve::IecExtremelyInverse, 500.0, 100.0, 0.5, 0.0);
+    assert!((t_ei - 80.0 * 0.5 / 24.0).abs() < 1e-4, "IEC EI expected 1.6667s, got {t_ei:.4}s");
+
+    // 4.3 Arc flash clearing time derived from installed relay on bus
+    let sc = run_short_circuit(&orig).expect("SC");
+    let af_rel = run_arc_flash_with_relays(&orig, &sc);
+    let mv_main = af_rel.buses.iter().find(|b| b.bus_name.contains("MV Main")).unwrap();
+    assert!(
+        mv_main.clearing_time_source.starts_with("Relay:"),
+        "Expected relay-derived clearing time on MV Main, got {}",
+        mv_main.clearing_time_source
+    );
+
+    // 4.7 N-1 contingency includes generator outages (non-sole-slack)
+    let p5 = preset_ieee_5_bus();
+    let cont = run_contingency(&p5);
+    assert!(
+        cont.items.iter().any(|c| c.outage_branch_name.starts_with("GEN:")),
+        "N-1 contingency must include non-slack generator outages"
+    );
+}
