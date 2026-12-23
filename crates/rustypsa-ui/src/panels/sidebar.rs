@@ -7,40 +7,36 @@ use crate::{
     theme::Palette,
 };
 
-/// Compact horizontal SLD drawing toolbar rendered above the diagram (Release 1.7 layout).
+/// Compact horizontal SLD drawing toolbar with crisp IEEE/IEC vector-icon chips above the diagram.
 pub fn draw_canvas_toolbar(app: &mut RustyPsaApp, ui: &mut Ui) {
     let p = app.theme.palette();
     let tools = [
-        (ToolMode::Select, "Select"),
-        (ToolMode::AddBus, "Bus"),
-        (ToolMode::AddDcBus, "DC"),
-        (ToolMode::ConnectLine, "Line"),
-        (ToolMode::ConnectTransformer, "Tx"),
-        (ToolMode::ConnectCable, "Cable"),
-        (ToolMode::AddGrid, "Grid"),
-        (ToolMode::AddGen, "Gen"),
-        (ToolMode::AddPv, "PV"),
-        (ToolMode::AddBess, "BESS"),
-        (ToolMode::AddCap, "Cap"),
-        (ToolMode::AddLoad, "Load"),
-        (ToolMode::AddMotor, "Motor"),
-        (ToolMode::AddRelay, "Relay"),
-        (ToolMode::Delete, "Delete"),
+        ToolMode::Select,
+        ToolMode::AddBus,
+        ToolMode::AddDcBus,
+        ToolMode::ConnectLine,
+        ToolMode::ConnectTransformer,
+        ToolMode::ConnectCable,
+        ToolMode::AddGrid,
+        ToolMode::AddGen,
+        ToolMode::AddPv,
+        ToolMode::AddBess,
+        ToolMode::AddCap,
+        ToolMode::AddLoad,
+        ToolMode::AddMotor,
+        ToolMode::AddRelay,
+        ToolMode::Delete,
     ];
     egui::Frame::NONE
         .fill(p.bg_panel)
-        .inner_margin(egui::Margin::symmetric(8, 4))
+        .inner_margin(egui::Margin::symmetric(8, 5))
         .stroke(Stroke::new(1.0_f32, p.border))
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                for (tool, label) in tools {
+                ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+                for tool in tools {
                     let active = app.canvas.tool == tool;
-                    let btn = egui::Button::new(
-                        RichText::new(label).small().color(if active { p.accent_text } else { p.text }),
-                    )
-                    .fill(if active { p.accent } else { p.bg_elevated });
-                    let resp = ui.add(btn);
+                    let resp = draw_tool_card(ui, tool, active, p);
                     if resp.clicked() {
                         app.canvas.set_tool(tool);
                     }
@@ -51,7 +47,7 @@ pub fn draw_canvas_toolbar(app: &mut RustyPsaApp, ui: &mut Ui) {
                     resp.on_hover_text(tool.hint());
                 }
                 ui.separator();
-                if ui.small_button("Fit").clicked() {
+                if ui.add(egui::Button::new(RichText::new("Fit").small().strong()).min_size(Vec2::new(36.0, 26.0))).clicked() {
                     app.request_fit = true;
                 }
             });
@@ -60,9 +56,6 @@ pub fn draw_canvas_toolbar(app: &mut RustyPsaApp, ui: &mut Ui) {
 
 pub fn draw_sidebar(app: &mut RustyPsaApp, ui: &mut Ui) {
     let p = app.theme.palette();
-
-    ui.label(RichText::new("STUDIES").size(10.0).strong().color(p.text_muted));
-    ui.add_space(4.0);
 
     egui::ScrollArea::vertical().show(ui, |ui| {
         // Grouped Studies Navigator (Phase 4 layout) with live status badges
@@ -279,9 +272,8 @@ pub fn draw_sidebar(app: &mut RustyPsaApp, ui: &mut Ui) {
     });
 }
 
-#[allow(dead_code)]
 fn draw_tool_card(ui: &mut Ui, tool: ToolMode, active: bool, p: Palette) -> egui::Response {
-    let size = Vec2::new(98.0, 28.0);
+    let size = Vec2::new(72.0, 26.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
     let painter = ui.painter_at(rect);
 

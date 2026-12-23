@@ -79,9 +79,13 @@ pub fn draw_results(app: &mut RustyPsaApp, ui: &mut Ui) {
 
     // 1.9 Label unchecked / placeholder studies clearly on screen
     if matches!(app.active_tab, ResultTab::Stability | ResultTab::Opf | ResultTab::Eigenvalue | ResultTab::GridCode | ResultTab::Planning | ResultTab::Advanced | ResultTab::V1Extras) {
-        ui.label(RichText::new("⚠ UNCHECKED / SCREENING STUDY — Excluded from default reports; do not use for final engineering decisions.").small().strong().color(p.warn));
+        ui.label(RichText::new("⚠ UNCHECKED / SCREENING STUDY — verify before final engineering decisions.").small().strong().color(p.warn));
         ui.add_space(4.0);
     }
+
+    // Unified modern dashboard KPI summary strip for EVERY study
+    draw_study_dashboard_strip(app, ui, p);
+    ui.add_space(4.0);
 
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match app.active_tab {
         ResultTab::LoadFlow => {
@@ -805,6 +809,114 @@ pub fn draw_results(app: &mut RustyPsaApp, ui: &mut Ui) {
             for line in app.log_lines.iter().rev() {
                 ui.monospace(RichText::new(line).small().color(p.text_muted));
             }
+        }
+    });
+}
+
+fn draw_study_dashboard_strip(app: &RustyPsaApp, ui: &mut Ui, p: crate::theme::Palette) {
+    let cards: Vec<(&str, String, egui::Color32)> = match app.active_tab {
+        ResultTab::LoadFlow => app.lf_result.as_ref().map(|lf| {
+            let vmin = lf.buses.iter().map(|b| b.v_pu).fold(f64::MAX, f64::min);
+            let vmax = lf.buses.iter().map(|b| b.v_pu).fold(0.0_f64, f64::max);
+            let lmax = lf.branches.iter().map(|b| b.loading_pct).fold(0.0_f64, f64::max);
+            vec![
+                ("Status", if lf.converged { "CONVERGED" } else { "FAILED" }.into(), if lf.converged { p.ok } else { p.danger }),
+                ("V Range", format!("{vmin:.3} – {vmax:.3} pu"), if vmin < app.project.settings.min_voltage_pu || vmax > app.project.settings.max_voltage_pu { p.danger } else { p.ok }),
+                ("Max Loading", format!("{lmax:.1}%"), if lmax > 100.0 { p.danger } else if lmax > 85.0 { p.warn } else { p.accent }),
+                ("Total Loss", format!("{:.3} MW", lf.total_loss_mw), p.text),
+            ]
+        }).unwrap_or_default(),
+        ResultTab::ShortCircuit => app.sc_result.as_ref().map(|sc| {
+            let max_ik = sc.buses.iter().map(|b| b.ik_3ph_ka).fold(0.0_f64, f64::max);
+            let max_duty = sc.buses.iter().map(|b| b.duty_pct).fold(0.0_f64, f64::max);
+            let fails = sc.buses.iter().filter(|b| !b.duty_pass).count();
+            vec![
+                ("Standard", format!("{:?}", sc.standard), p.accent),
+                ("Max Ik\"", format!("{max_ik:.2} kA"), p.accent_alt),
+                ("Max Duty", format!("{max_duty:.0}%"), if fails > 0 { p.danger } else { p.ok }),
+                ("Failed Buses", format!("{fails}"), if fails > 0 { p.danger } else { p.ok }),
+            ]
+        }).unwrap_or_default(),
+        ResultTab::ArcFlash => app.af_result.as_ref().map(|af| {
+            let in_scope = af.buses.iter().filter(|b| b.in_ieee1584_scope).count();
+            let max_e = af.buses.iter().filter(|b| b.in_ieee1584_scope).map(|b| b.incident_energy_cal_cm2).fold(0.0_f64, f64::max);
+            let max_afb = af.buses.iter().filter(|b| b.in_ieee1584_scope).map(|b| b.arc_flash_boundary_mm).fold(0.0_f64, f64::max);
+            vec![
+                ("Method", "IEEE 1584-2018".into(), p.accent),
+                ("In Scope", format!("{in_scope} / {} buses", af.buses.len()), p.text),
+                ("Max Energy", format!("{max_e:.2} cal/cm²"), if max_e > 40.0 { p.danger } else if max_e > 12.0 { p.warn } else { p.ok }),
+                ("Max AFB", format!("{max_afb:.0} mm"), p.accent_alt),
+            ]
+        }).unwrap_or_default(),
+        ResultTab::Contingency => app.cont_result.as_ref().map(|c| {
+            let sec = c.items.iter().filter(|i| i.severity == "SECURE").count();
+            let crit = c.items.iter().filter(|i| i.severity == "CRITICAL" || i.severity == "COLLAPSE" || i.severity == "ISLANDED").count();
+            vec![
+                ("Cases", format!("{}", c.items.len()), p.accent),
+                ("Secure", format!("{sec}"), p.ok),
+                ("Critical", format!("{crit}"), if crit > 0 { p.danger } else { p.ok }),
+            ]
+        }).unwrap_or_default(),
+        ResultTab::Tcc => app.tcc_result.as_ref().map(|t| {
+            let mis = t.cti_checks.iter().filter(|c| c.status == "MISCOORD").count();
+            vec![
+                ("Relays", format!("{}", t.relays.len()), p.accent),
+                ("CTI Pairs", format!("{}", t.cti_checks.len()), p.text),
+                ("Miscoord", format!("{mis}"), if mis > 0 { p.danger } else { p.ok }),
+            ]
+        }).unwrap_or_default(),
+        ResultTab::Grounding => app.gnd_result.as_ref().map(|g| {
+            vec![
+                ("Grid R", format!("{:.3} Ω", g.grid_resistance_ohm), p.accent),
+                ("GPR", format!("{:.0} V", g.ground_potential_rise_v), p.accent_alt),
+                ("Df (IEEE 80)", format!("{:.3}", g.decrement_factor_df), p.text),
+                ("Status", if g.overall_safe { "SAFE" } else { "UNSAFE" }.into(), if g.overall_safe { p.ok } else { p.danger }),
+            ]
+        }).unwrap_or_default(),
+        ResultTab::Harmonics => app.harm_result.as_ref().map(|h| {
+            let max_thd = h.buses.iter().map(|b| b.thd_v_pct).fold(0.0_f64, f64::max);
+            let fails = h.buses.iter().filter(|b| !b.compliant).count();
+            vec![
+                ("Max THD-V", format!("{max_thd:.2}%"), if fails > 0 { p.danger } else { p.ok }),
+                ("Non-Compliant", format!("{fails} buses"), if fails > 0 { p.danger } else { p.ok }),
+            ]
+        }).unwrap_or_default(),
+        ResultTab::CableSizing => app.cs_result.as_ref().map(|c| {
+            let fails = c.cables.iter().filter(|x| !x.overall_pass).count();
+            vec![
+                ("Cables", format!("{}", c.cables.len()), p.accent),
+                ("Pass", format!("{}", c.cables.len() - fails), p.ok),
+                ("Fail", format!("{fails}"), if fails > 0 { p.danger } else { p.ok }),
+            ]
+        }).unwrap_or_default(),
+        ResultTab::MotorStarting => app.ms_result.as_ref().map(|m| {
+            let max_dip = m.motors.iter().map(|x| x.bus_voltage_dip_pct).fold(0.0_f64, f64::max);
+            let fails = m.motors.iter().filter(|x| !x.pass_dip_limit).count();
+            vec![
+                ("Motors", format!("{}", m.motors.len()), p.accent),
+                ("Max Dip", format!("{max_dip:.1}%"), if fails > 0 { p.danger } else { p.ok }),
+                ("Status", if fails == 0 { "PASS" } else { "FAIL" }.into(), if fails == 0 { p.ok } else { p.danger }),
+            ]
+        }).unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    if cards.is_empty() {
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::Vec2::new(8.0, 4.0);
+        for (lbl, val, col) in cards {
+            egui::Frame::NONE
+                .fill(p.bg_elevated)
+                .stroke(egui::Stroke::new(1.0_f32, p.border))
+                .corner_radius(6.0)
+                .inner_margin(egui::Margin::symmetric(10, 5))
+                .show(ui, |ui| {
+                    ui.vertical(|ui| {
+                        ui.label(RichText::new(lbl).size(9.5).color(p.text_muted));
+                        ui.label(RichText::new(val).strong().color(col));
+                    });
+                });
         }
     });
 }
