@@ -1203,3 +1203,37 @@ fn hosting_capacity_respects_thermal_and_voltage_limits() {
         hc_small.max_der_mw
     );
 }
+
+#[test]
+fn pandapower_json_import_parses_and_solves() {
+    let pp = r#"{
+        "sn_mva": 100.0,
+        "f_hz": 50.0,
+        "bus": {
+            "columns": ["index", "name", "vn_kv"],
+            "data": [
+                [0, "HV Grid", 132.0],
+                [1, "MV Main", 11.0],
+                [2, "MV Feeder", 11.0]
+            ]
+        },
+        "ext_grid": [
+            {"bus": 0, "vm_pu": 1.0, "s_sc_max_mva": 1000.0, "rx_max": 0.1, "in_service": true}
+        ],
+        "trafo": [
+            {"name": "T1", "hv_bus": 0, "lv_bus": 1, "sn_mva": 25.0, "vk_percent": 10.0, "vkr_percent": 0.5, "in_service": true}
+        ],
+        "line": [
+            {"name": "F1", "from_bus": 1, "to_bus": 2, "length_km": 2.0, "r_ohm_per_km": 0.12, "x_ohm_per_km": 0.08, "max_i_ka": 0.4, "in_service": true}
+        ],
+        "load": [
+            {"name": "Plant Load", "bus": 2, "p_mw": 5.0, "q_mvar": 2.0, "in_service": true}
+        ]
+    }"#;
+    let proj = rustypsa_core::import_pandapower_json("pp_test", pp).expect("parse pandapower JSON");
+    assert_eq!(proj.buses.len(), 3);
+    assert_eq!(proj.branches.len(), 2);
+    let lf = run_load_flow(&proj).expect("LF converges");
+    assert!(lf.converged);
+    assert!((lf.total_load_mw - 5.0).abs() < 1e-3);
+}
