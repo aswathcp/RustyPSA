@@ -1032,3 +1032,26 @@ fn study_outcome_interface_reports_verdicts_and_warnings() {
     assert_eq!(sc_out.verdict, StudyVerdict::Fail, "Demo plant 35 kA breakers must FAIL SC outcome");
     assert!(!sc_out.warnings.is_empty());
 }
+
+#[test]
+fn scenario_comparison_tracks_capacitor_upgrade_delta() {
+    let base = preset_ieee_5_bus();
+    let mut alt = base.clone();
+    alt.name = "IEEE 5-Bus + 20 Mvar Cap".to_string();
+    // Add 20 Mvar shunt capacitor on Bus 5 (weakest load bus)
+    alt.buses[4].shunt_b_mvar += 20.0;
+
+    let cmp = rustypsa_solver::compare_scenarios(&base, &alt).expect("compare scenarios");
+    assert!(
+        cmp.min_v_delta_pu > 0.005,
+        "Adding 20 Mvar cap must raise min bus voltage (delta={:.4} pu)",
+        cmp.min_v_delta_pu
+    );
+    assert!(
+        cmp.loss_delta_mw < 0.0,
+        "Adding 20 Mvar cap must reduce total active losses (delta={:.4} MW)",
+        cmp.loss_delta_mw
+    );
+    assert_eq!(cmp.bus_deltas.len(), base.buses.len());
+    assert_eq!(cmp.branch_deltas.len(), base.branches.len());
+}
