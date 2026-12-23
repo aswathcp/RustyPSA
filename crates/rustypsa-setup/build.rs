@@ -1,4 +1,16 @@
 fn main() {
+    let target = std::env::var("TARGET").unwrap_or_default();
+    let profile = std::env::var("PROFILE").unwrap_or_else(|_| "release".to_string());
+    let manifest_dir = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let workspace_root = manifest_dir.join("../..");
+
+    let target_exe = workspace_root.join("target").join(&target).join(&profile).join("rustypsa.exe");
+    let default_exe = workspace_root.join("target").join(&profile).join("rustypsa.exe");
+    let resolved = if target_exe.exists() { target_exe } else { default_exe };
+
+    println!("cargo:rustc-env=RUSTYPSA_APP_EXE={}", resolved.display());
+    println!("cargo:rerun-if-changed={}", resolved.display());
+
     #[cfg(windows)]
     {
         let mut res = winresource::WindowsResource::new();
