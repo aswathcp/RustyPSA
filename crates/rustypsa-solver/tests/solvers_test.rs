@@ -1285,3 +1285,57 @@ fn wls_state_estimation_filters_noisy_measurements() {
     }
     assert!(est.max_abs_residual > 0.04, "Noisy Bus 3 meter residual must be detected (~0.05 pu)");
 }
+
+#[test]
+fn iec_60909_multi_voltage_radial_benchmark() {
+    use num_complex::Complex64;
+    use rustypsa_core::{Branch, BusType, Generator, Project, ShortCircuitCase, Standard};
+
+    let mut p = Project::new("IEC 60909 Radial", "132/11/0.4 kV hand-calc benchmark");
+    p.settings.standard = Standard::IEC;
+    p.settings.base_mva = 100.0;
+    p.settings.short_circuit.case = ShortCircuitCase::Maximum;
+    p.settings.short_circuit.lv_tolerance_pct = 6.0;
+
+    let b1 = p.add_bus("HV 132kV", 132.0, BusType::Slack, 0.0, 0.0);
+    let b2 = p.add_bus("MV 11kV", 11.0, BusType::PQ, 0.0, 0.0);
+    let b3 = p.add_bus("LV 0.4kV", 0.4, BusType::PQ, 0.0, 0.0);
+
+    let gid = p.alloc_id();
+    p.generators.push(Generator::utility_grid(gid, "Grid 1GVA", b1, 1000.0, 0.1, 1.0));
+
+    let t1_id = p.alloc_id();
+    let mut t1 = Branch::transformer(t1_id, "T1 20MVA", b1, b2, 0.0, 0.5, 20.0, 1.0);
+    t1.set_from_nameplate_pct_z(10.0, 15.0, 100.0);
+    p.branches.push(t1);
+
+    let t2_id = p.alloc_id();
+    let mut t2 = Branch::transformer(t2_id, "T2 2MVA", b2, b3, 0.0, 3.0, 2.0, 1.0);
+    t2.set_from_nameplate_pct_z(6.0, 7.0, 100.0);
+    p.branches.push(t2);
+
+    let sc = run_short_circuit(&p).expect("IEC 60909 radial SC");
+    let sqrt3 = 3.0_f64.sqrt();
+
+    // Hand-calc Z_Q (132 kV)
+    let xr_q = 10.0_f64;
+    let zq_mag = 1.10 * 100.0 / 1000.0;
+    let xq = zq_mag * xr_q / (1.0 + xr_q * xr_q).sqrt();
+    let zq = Complex64::new(xq * 0.1, xq);
+    let exp_ik1 = (1.10 * 100.0) / (sqrt3 * 132.0 * zq.norm());
+    assert!((sc.buses[0].ik_3ph_ka - exp_ik1).abs() < 0.005, "132kV Ik''={:.3} vs {exp_ik1:.3}", sc.buses[0].ik_3ph_ka);
+
+    // Hand-calc T1 (11 kV) with K_T1 = 0.95*1.10 / (1 + 0.6*0.10)
+    let kt1 = (0.95 * 1.10) / (1.0 + 0.6 * 0.10);
+    let zt1 = Complex64::new(p.branches[0].r_pu, p.branches[0].x_pu) * kt1;
+    let z2_tot = zq + zt1;
+    let exp_ik2 = (1.10 * 100.0) / (sqrt3 * 11.0 * z2_tot.norm());
+    assert!((sc.buses[1].ik_3ph_ka - exp_ik2).abs() < 0.01, "11kV Ik''={:.3} vs {exp_ik2:.3}", sc.buses[1].ik_3ph_ka);
+
+    // Hand-calc T2 (0.4 kV) with c=1.05 and K_T2 = 0.95*1.10 / (1 + 0.6*0.06)
+    let kt2 = (0.95 * 1.10) / (1.0 + 0.6 * 0.06);
+    let zt2 = Complex64::new(p.branches[1].r_pu, p.branches[1].x_pu) * kt2;
+    let z3_tot = z2_tot + zt2;
+    let exp_ik3 = (1.05 * 100.0) / (sqrt3 * 0.4 * z3_tot.norm());
+    assert!((sc.buses[2].ik_3ph_ka - exp_ik3).abs() < 0.05, "0.4kV Ik''={:.3} vs {exp_ik3:.3}", sc.buses[2].ik_3ph_ka);
+}
