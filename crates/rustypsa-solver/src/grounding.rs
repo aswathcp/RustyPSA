@@ -12,9 +12,20 @@ pub struct GroundingResult {
     pub actual_mesh_touch_v: f64,
     pub actual_step_v: f64,
     pub fault_current_ka: f64,
+    #[serde(default)]
+    pub decrement_factor_df: f64,
+    #[serde(default)]
+    pub split_factor_sf: f64,
     pub touch_safe: bool,
     pub step_safe: bool,
     pub overall_safe: bool,
+}
+
+/// IEEE Std 80-2013 Eq. (79) decrement factor `D_f` accounting for DC offset during fault duration `t_f`.
+pub fn ieee80_decrement_factor(x_over_r: f64, freq_hz: f64, fault_duration_s: f64) -> f64 {
+    let t_f = fault_duration_s.max(0.008);
+    let t_a = x_over_r.max(0.1) / (2.0 * std::f64::consts::PI * freq_hz.max(50.0));
+    (1.0 + (t_a / t_f) * (1.0 - (-2.0 * t_f / t_a).exp())).sqrt()
 }
 
 /// IEEE Std 80 substation grounding grid resistance, GPR, step and touch voltage analysis.
@@ -42,16 +53,18 @@ pub fn run_grounding(project: &Project, sc: Option<&ShortCircuitResult>) -> Grou
     let r_g = rho * (1.0 / l_total + (1.0 / (20.0 * area).sqrt()) * (1.0 + 1.0 / (1.0 + h * (20.0 / area).sqrt())));
 
     // SLG fault current at the highest-voltage HV substation bus (not a 0.4 kV LV bus!),
-    // with 0.65 split factor Sf.
-    let i_slg_ka = sc
+    // with 0.65 split factor Sf and IEEE 80 Eq. (79) decrement factor Df.
+    let (i_slg_ka, x_over_r) = sc
         .and_then(|s| {
             s.buses
                 .iter()
                 .max_by(|a, b| a.nominal_kv.partial_cmp(&b.nominal_kv).unwrap_or(std::cmp::Ordering::Equal))
-                .map(|b| b.ik_slg_ka)
+                .map(|b| (b.ik_slg_ka, b.x_over_r))
         })
-        .unwrap_or(10.0);
-    let i_g_a = i_slg_ka * 1000.0 * 0.65;
+        .unwrap_or((10.0, 10.0));
+    let split_factor_sf = 0.65;
+    let decrement_factor_df = ieee80_decrement_factor(x_over_r, project.settings.frequency_hz, t_s);
+    let i_g_a = i_slg_ka * 1000.0 * split_factor_sf * decrement_factor_df;
     let gpr = i_g_a * r_g;
 
     // Simplified IEEE 80 mesh & step geometry factors Km, Ks, Ki
@@ -79,6 +92,8 @@ pub fn run_grounding(project: &Project, sc: Option<&ShortCircuitResult>) -> Grou
         actual_mesh_touch_v,
         actual_step_v,
         fault_current_ka: i_slg_ka,
+        decrement_factor_df,
+        split_factor_sf,
         touch_safe,
         step_safe,
         overall_safe: touch_safe && step_safe,

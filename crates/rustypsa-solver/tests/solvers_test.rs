@@ -714,4 +714,22 @@ fn release_1_8_and_1_9_features() {
     line.set_from_ohm_per_km(0.08, 0.04, 0.4, 100.0);
     assert!((line.r_pu - 100.0).abs() < 1e-6, "Expected 100.0 pu, got {}", line.r_pu);
     assert!((line.x_pu - 50.0).abs() < 1e-6, "Expected 50.0 pu, got {}", line.x_pu);
+
+    // 4.5 Hand-calculated IEEE 80 Eq. (79) decrement factor Df (X/R=20, f=50 Hz, t_f=0.5 s)
+    let ta = 20.0_f64 / (2.0 * std::f64::consts::PI * 50.0);
+    let exp_df = (1.0 + (ta / 0.5) * (1.0 - (-2.0 * 0.5 / ta).exp())).sqrt();
+    let df = rustypsa_solver::ieee80_decrement_factor(20.0, 50.0, 0.5);
+    assert!((df - exp_df).abs() < 1e-6 && df > 1.05, "Expected Df={exp_df:.4}, got {df:.4}");
+
+    // 4.1 Hand-calculated IEC 60909 Eq. (55) peak factor kappa and ip
+    let mut kp = rustypsa_core::Project::new("IEC Peak", "kappa check");
+    kp.settings.standard = Standard::IEC;
+    kp.settings.base_mva = 100.0;
+    let kb = kp.add_bus("Grid", 132.0, rustypsa_core::BusType::Slack, 0.0, 0.0);
+    let kgid = kp.alloc_id();
+    kp.generators.push(rustypsa_core::Generator::utility_grid(kgid, "Util", kb, 1000.0, 0.1, 1.0));
+    let ksc = run_short_circuit(&kp).unwrap();
+    let exp_kappa = 1.02 + 0.98 * (-3.0_f64 * 0.1).exp();
+    assert!((ksc.buses[0].kappa - exp_kappa).abs() < 1e-3);
+    assert!((ksc.buses[0].ip_3ph_ka - exp_kappa * 2.0_f64.sqrt() * ksc.buses[0].ik_3ph_ka).abs() < 1e-3);
 }
