@@ -68,3 +68,50 @@ pub const TRANSFORMER_LIBRARY: &[TransformerCatalogEntry] = &[
 ];
 
 pub const BREAKER_RATINGS_KA: &[f64] = &[10.0, 16.0, 20.0, 25.0, 31.5, 40.0, 50.0, 63.0, 80.0];
+
+pub struct RelayCatalogEntry {
+    pub name: &'static str,
+    pub curve: crate::RelayCurve,
+    pub pickup_a: f64,
+    pub tds: f64,
+    pub inst_pickup_a: f64,
+}
+
+/// Standard IEC/IEEE overcurrent (50/51) relay starting presets.
+pub const RELAY_LIBRARY: &[RelayCatalogEntry] = &[
+    RelayCatalogEntry {
+        name: "LV Feeder MCCB (IEC EI, 400 A)",
+        curve: crate::RelayCurve::IecExtremelyInverse,
+        pickup_a: 400.0,
+        tds: 0.10,
+        inst_pickup_a: 3200.0,
+    },
+    RelayCatalogEntry {
+        name: "MV Cable Feeder (IEC VI, 400 A)",
+        curve: crate::RelayCurve::IecVeryInverse,
+        pickup_a: 400.0,
+        tds: 0.14,
+        inst_pickup_a: 4000.0,
+    },
+    RelayCatalogEntry {
+        name: "MV Incomer (IEC SI, 800 A)",
+        curve: crate::RelayCurve::IecStandardInverse,
+        pickup_a: 800.0,
+        tds: 0.25,
+        inst_pickup_a: 0.0,
+    },
+    RelayCatalogEntry {
+        name: "TX HV Backup (IEC SI, 200 A)",
+        curve: crate::RelayCurve::IecStandardInverse,
+        pickup_a: 200.0,
+        tds: 0.40,
+        inst_pickup_a: 0.0,
+    },
+    RelayCatalogEntry {
+        name: "Utility Intertie (IEEE VI, 600 A)",
+        curve: crate::RelayCurve::IeeeVeryInverse,
+        pickup_a: 600.0,
+        tds: 0.30,
+        inst_pickup_a: 0.0,
+    },
+];

@@ -732,4 +732,35 @@ fn release_1_8_and_1_9_features() {
     let exp_kappa = 1.02 + 0.98 * (-3.0_f64 * 0.1).exp();
     assert!((ksc.buses[0].kappa - exp_kappa).abs() < 1e-3);
     assert!((ksc.buses[0].ip_3ph_ka - exp_kappa * 2.0_f64.sqrt() * ksc.buses[0].ik_3ph_ka).abs() < 1e-3);
+
+    // 4.2 Relay library presets are valid and yield positive trip times at 10x pickup
+    assert!(rustypsa_core::RELAY_LIBRARY.len() >= 5);
+    for rp in rustypsa_core::RELAY_LIBRARY {
+        let t = relay_trip_time(rp.curve, rp.pickup_a * 10.0, rp.pickup_a, rp.tds, rp.inst_pickup_a);
+        assert!(t >= 0.02 && t < 20.0, "Relay preset {} gave invalid trip time {t}s", rp.name);
+    }
+
+    // 4.4 Cable sizing respects installation method differences (TrayFreeAir > UndergroundDuct)
+    let mut p_tray = preset_industrial_plant();
+    let mut p_duct = preset_industrial_plant();
+    for br in &mut p_tray.branches {
+        if br.kind == rustypsa_core::BranchKind::Cable {
+            br.cable.install_method = rustypsa_core::InstallMethod::TrayFreeAir;
+        }
+    }
+    for br in &mut p_duct.branches {
+        if br.kind == rustypsa_core::BranchKind::Cable {
+            br.cable.install_method = rustypsa_core::InstallMethod::UndergroundDuct;
+        }
+    }
+    let cs_tray = run_cable_sizing(&p_tray, None, None);
+    let cs_duct = run_cable_sizing(&p_duct, None, None);
+    let mv_tray = cs_tray.cables.iter().find(|c| c.branch_name.contains("CBL-MV1")).unwrap();
+    let mv_duct = cs_duct.cables.iter().find(|c| c.branch_name.contains("CBL-MV1")).unwrap();
+    assert!(
+        mv_tray.derated_ampacity_a > mv_duct.derated_ampacity_a,
+        "TrayFreeAir ({:.1} A) must exceed UndergroundDuct ({:.1} A)",
+        mv_tray.derated_ampacity_a,
+        mv_duct.derated_ampacity_a
+    );
 }

@@ -392,6 +392,19 @@ pub fn draw_inspector(app: &mut RustyPsaApp, ui: &mut Ui) -> bool {
                 ui.horizontal(|ui| { ui.label("Name:"); changed |= ui.text_edit_singleline(&mut r.name).changed(); });
                 changed |= ui.checkbox(&mut r.in_service, "In Service").changed();
                 egui::Grid::new("rly_grid").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
+                    ui.label("Preset");
+                    egui::ComboBox::from_id_salt("rly_preset_cb").selected_text("Apply library preset...").show_ui(ui, |ui| {
+                        for preset in rustypsa_core::RELAY_LIBRARY {
+                            if ui.selectable_label(false, preset.name).clicked() {
+                                r.curve = preset.curve;
+                                r.pickup_a = preset.pickup_a;
+                                r.tds = preset.tds;
+                                r.inst_pickup_a = preset.inst_pickup_a;
+                                changed = true;
+                            }
+                        }
+                    });
+                    ui.end_row();
                     ui.label("Bus");
                     let bnm = bus_choices.iter().find(|(i, _)| *i == r.bus_id).map(|(_, n)| n.as_str()).unwrap_or("?");
                     egui::ComboBox::from_id_salt("rly_bus_cb").selected_text(bnm).show_ui(ui, |ui| {
