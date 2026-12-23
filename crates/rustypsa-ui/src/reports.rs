@@ -61,6 +61,10 @@ pub fn export_excel(path: &Path, b: &ReportBundle<'_>) -> Result<(), String> {
             ("Frequency / Base MVA", format!("{:.1} Hz / {:.1} MVA", b.project.settings.frequency_hz, b.project.settings.base_mva)),
             ("Generated At (UTC)", Utc::now().format("%Y-%m-%d %H:%M:%S UTC").to_string()),
             ("Software", format!("{APP_NAME} v{APP_VERSION}")),
+            ("AC Load Flow Method", "Newton-Raphson / Gauss-Seidel with ZIP loads (DC buses decoupled via G*V=I)".to_string()),
+            ("Short Circuit Method", "IEC 60909 (c, K_T, K_G, 3*Zn NER, min/max cases) or ANSI C37.010".to_string()),
+            ("Arc Flash Method", "IEEE 1584-2018 with bolted 3-ph I_bf (no IEC c/K_T/K_G) & relay clearing time".to_string()),
+            ("Screening Disclaimer", "Stability and OPF sheets are marked [UNCHECKED / SCREENING]; do not rate equipment from them".to_string()),
         ];
         if let Some(h) = b.health {
             rows.push(("Overall Network Health Score", format!("{}/100 ({})", h.score, h.status_label)));

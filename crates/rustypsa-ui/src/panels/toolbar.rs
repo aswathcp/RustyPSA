@@ -32,6 +32,9 @@ pub fn draw_toolbar(app: &mut RustyPsaApp, ui: &mut Ui) {
             if ui.button("Save Project (Ctrl+S)").clicked() { app.save_project(ui.ctx(), false); ui.close_menu(); }
             if ui.button("Save Project As...").clicked() { app.save_project(ui.ctx(), true); ui.close_menu(); }
             if ui.button("Import OpenDSS (.dss)...").clicked() { app.import_opendss_dialog(ui.ctx()); ui.close_menu(); }
+            if ui.button("Import MATPOWER (.m)...").clicked() { app.import_matpower_dialog(ui.ctx()); ui.close_menu(); }
+            if ui.button("Import pandapower (.json)...").clicked() { app.import_pandapower_dialog(ui.ctx()); ui.close_menu(); }
+            if ui.button("Import Spreadsheet (.csv)...").clicked() { app.import_csv_dialog(ui.ctx()); ui.close_menu(); }
             if ui.button("Export OpenDSS (.dss)...").clicked() { app.export_opendss_dialog(ui.ctx()); ui.close_menu(); }
             if ui.button("Export CIM16 XML (.xml)...").clicked() { app.export_cim_dialog(ui.ctx()); ui.close_menu(); }
             ui.separator();

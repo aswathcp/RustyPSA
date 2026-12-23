@@ -1,18 +1,21 @@
 use rustypsa_core::{
-    export_cim_xml, export_opendss, import_opendss, preset_ieee_14_bus, preset_ieee_30_bus,
-    preset_ieee_5_bus, preset_ieee_9_bus, preset_industrial_plant, BREAKER_RATINGS_KA,
-    CABLE_LIBRARY, Project, ShortCircuitCase, Standard, TRANSFORMER_LIBRARY,
+    export_cim_xml, export_opendss, import_matpower_str, import_opendss, import_pandapower_json,
+    import_spreadsheet_csv, preset_ieee_14_bus, preset_ieee_30_bus, preset_ieee_5_bus,
+    preset_ieee_9_bus, preset_industrial_plant, BREAKER_RATINGS_KA, CABLE_LIBRARY, Project,
+    ShortCircuitCase, Standard, TRANSFORMER_LIBRARY,
 };
 use rustypsa_solver::{
-    compute_network_health_full, run_advanced, run_arc_flash_with_relays, run_cable_sizing, run_contingency,
-    run_dc_pq_rel, run_design_ext, run_eigenvalue, run_grid_code, run_grounding, run_harmonics,
+    compare_scenarios, compute_network_health_full, run_advanced, run_arc_flash_with_relays,
+    run_cable_sizing, run_contingency, run_dc_load_flow, run_dc_pq_rel, run_design_ext,
+    run_eigenvalue, run_grid_code, run_grounding, run_harmonics, run_hosting_capacity,
     run_load_flow, run_motor_starting, run_opf, run_planning, run_pv_curve, run_short_circuit,
     run_solver_crosscheck, run_tcc, run_time_series, run_transient_stability, run_v1_extras,
-    AdvancedResult, ArcFlashResult, CableSizingResult, ContingencyResult, CrossCheckResult,
-    DcPqRelResult, DesignExtResult, EigenvalueResult, EmissionsResult, GridCodeResult,
-    GroundingResult, HarmonicsResult, LoadFlowResult, MotorStartingResult, NetworkHealth,
-    OpfResult, PlanningResult, PvCurveResult, ShortCircuitResult, StabilityResult, TccResult,
-    TimeSeriesResult,
+    run_wls_state_estimation, AdvancedResult, ArcFlashResult, CableSizingResult,
+    ContingencyResult, CrossCheckResult, DcLoadFlowResult, DcPqRelResult, DesignExtResult,
+    EigenvalueResult, EmissionsResult, GridCodeResult, GroundingResult, HarmonicsResult,
+    HostingCapacityResult, LoadFlowResult, MeasurementKind, MotorStartingResult, NetworkHealth,
+    OpfResult, PlanningResult, PvCurveResult, ScenarioComparison, ShortCircuitResult,
+    StabilityResult, StateMeasurement, TccResult, TimeSeriesResult, WlsEstimateResult,
 };
 
 use crate::{
@@ -157,6 +160,9 @@ pub struct AsyncAnalysisResult {
     pub plan: Option<PlanningResult>,
     pub design: Option<DesignExtResult>,
     pub dc_pq_rel: Option<DcPqRelResult>,
+    pub dc_lf: Option<DcLoadFlowResult>,
+    pub hc: Option<HostingCapacityResult>,
+    pub wls: Option<WlsEstimateResult>,
     pub advanced: Option<AdvancedResult>,
     pub v1_extras: Option<EmissionsResult>,
     pub health: Option<NetworkHealth>,
@@ -187,6 +193,11 @@ pub struct RustyPsaApp {
     pub plan_result: Option<PlanningResult>,
     pub design_result: Option<DesignExtResult>,
     pub dc_pq_rel_result: Option<DcPqRelResult>,
+    pub dc_lf_result: Option<DcLoadFlowResult>,
+    pub hc_result: Option<HostingCapacityResult>,
+    pub wls_result: Option<WlsEstimateResult>,
+    pub baseline_project: Option<Project>,
+    pub scenario_cmp: Option<ScenarioComparison>,
     pub advanced_result: Option<AdvancedResult>,
     pub v1_result: Option<EmissionsResult>,
     pub pinned_baseline: Option<(String, f64, f64)>, // (name, gen_mw, loss_mw)
@@ -266,6 +277,11 @@ impl RustyPsaApp {
             plan_result: None,
             design_result: None,
             dc_pq_rel_result: None,
+            dc_lf_result: None,
+            hc_result: None,
+            wls_result: None,
+            baseline_project: None,
+            scenario_cmp: None,
             advanced_result: None,
             v1_result: None,
             pinned_baseline: None,
@@ -529,6 +545,19 @@ impl RustyPsaApp {
             let plan = Some(run_planning(&proj, lf.as_ref(), sc.as_ref()));
             let design = Some(run_design_ext(&proj, lf.as_ref(), sc.as_ref()));
             let dc_pq_rel = Some(run_dc_pq_rel(&proj, lf.as_ref()));
+            let dc_lf = run_dc_load_flow(&proj).ok();
+            let hc = proj.buses.iter().find(|b| b.bus_type == rustypsa_core::BusType::PQ && b.system == rustypsa_core::BusSystem::AC)
+                .and_then(|b| run_hosting_capacity(&proj, b.id, 100.0).ok());
+            let wls = lf.as_ref().and_then(|lfr| {
+                let bmva = proj.settings.base_mva.max(1e-6);
+                let mut meas = Vec::with_capacity(lfr.buses.len() * 3);
+                for br in &lfr.buses {
+                    meas.push(StateMeasurement { bus_id: br.bus_id, kind: MeasurementKind::VoltageMagPu, value: br.v_pu, sigma: 0.005 });
+                    meas.push(StateMeasurement { bus_id: br.bus_id, kind: MeasurementKind::ActiveInjPu, value: (br.p_gen_mw - br.p_load_mw) / bmva, sigma: 0.01 });
+                    meas.push(StateMeasurement { bus_id: br.bus_id, kind: MeasurementKind::ReactiveInjPu, value: (br.q_gen_mvar - br.q_load_mvar) / bmva, sigma: 0.01 });
+                }
+                run_wls_state_estimation(&proj, &meas).ok()
+            });
             let advanced = Some(run_advanced(&proj, lf.as_ref()));
             let v1_extras = Some(run_v1_extras(&proj, lf.as_ref()));
             let health = Some(compute_network_health_full(
@@ -547,7 +576,7 @@ impl RustyPsaApp {
             if let Ok(mut guard) = slot.lock() {
                 *guard = Some(AsyncAnalysisResult {
                     lf, sc, af, ms, cs, harm, tcc, stab, gnd, cont, ts, pv, opf, eigen, gc,
-                    plan, design, dc_pq_rel, advanced, v1_extras, health, crosscheck, error, log_line,
+                    plan, design, dc_pq_rel, dc_lf, hc, wls, advanced, v1_extras, health, crosscheck, error, log_line,
                 });
             }
             ctx_clone.request_repaint();
@@ -575,6 +604,9 @@ impl RustyPsaApp {
             self.plan_result = res.plan;
             self.design_result = res.design;
             self.dc_pq_rel_result = res.dc_pq_rel;
+            self.dc_lf_result = res.dc_lf;
+            self.hc_result = res.hc;
+            self.wls_result = res.wls;
             self.advanced_result = res.advanced;
             self.v1_result = res.v1_extras;
             self.health = res.health;
@@ -633,6 +665,23 @@ impl RustyPsaApp {
         self.plan_result = Some(run_planning(&self.project, self.lf_result.as_ref(), self.sc_result.as_ref()));
         self.design_result = Some(run_design_ext(&self.project, self.lf_result.as_ref(), self.sc_result.as_ref()));
         self.dc_pq_rel_result = Some(run_dc_pq_rel(&self.project, self.lf_result.as_ref()));
+        self.dc_lf_result = run_dc_load_flow(&self.project).ok();
+        self.hc_result = self.project.buses.iter()
+            .find(|b| b.bus_type == rustypsa_core::BusType::PQ && b.system == rustypsa_core::BusSystem::AC)
+            .and_then(|b| run_hosting_capacity(&self.project, b.id, 100.0).ok());
+        self.wls_result = self.lf_result.as_ref().and_then(|lfr| {
+            let bmva = self.project.settings.base_mva.max(1e-6);
+            let mut meas = Vec::with_capacity(lfr.buses.len() * 3);
+            for br in &lfr.buses {
+                meas.push(StateMeasurement { bus_id: br.bus_id, kind: MeasurementKind::VoltageMagPu, value: br.v_pu, sigma: 0.005 });
+                meas.push(StateMeasurement { bus_id: br.bus_id, kind: MeasurementKind::ActiveInjPu, value: (br.p_gen_mw - br.p_load_mw) / bmva, sigma: 0.01 });
+                meas.push(StateMeasurement { bus_id: br.bus_id, kind: MeasurementKind::ReactiveInjPu, value: (br.q_gen_mvar - br.q_load_mvar) / bmva, sigma: 0.01 });
+            }
+            run_wls_state_estimation(&self.project, &meas).ok()
+        });
+        if let Some(ref base) = self.baseline_project {
+            self.scenario_cmp = compare_scenarios(base, &self.project).ok();
+        }
         self.advanced_result = Some(run_advanced(&self.project, self.lf_result.as_ref()));
         self.v1_result = Some(run_v1_extras(&self.project, self.lf_result.as_ref()));
         self.health = Some(compute_network_health_full(
@@ -796,6 +845,84 @@ impl RustyPsaApp {
                 }
             }
         }
+    }
+
+    pub fn import_matpower_dialog(&mut self, ctx: &egui::Context) {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("MATPOWER Case (*.m)", &["m"])
+            .pick_file()
+        {
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("MATPOWER Import");
+                match import_matpower_str(stem, &text) {
+                    Ok(proj) => {
+                        let (nb, nbr) = (proj.buses.len(), proj.branches.len());
+                        self.project = proj;
+                        self.current_file = None;
+                        self.dirty = true;
+                        self.reset_project_view_state();
+                        self.canvas.set_tool(ToolMode::Select);
+                        self.toast(ctx, format!("Imported MATPOWER ({nb} buses, {nbr} branches)"));
+                        self.run_all_analyses();
+                    }
+                    Err(e) => self.toast(ctx, format!("MATPOWER ERROR: {e}")),
+                }
+            }
+        }
+    }
+
+    pub fn import_pandapower_dialog(&mut self, ctx: &egui::Context) {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("pandapower JSON (*.json)", &["json"])
+            .pick_file()
+        {
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("pandapower Import");
+                match import_pandapower_json(stem, &text) {
+                    Ok(proj) => {
+                        let (nb, nbr) = (proj.buses.len(), proj.branches.len());
+                        self.project = proj;
+                        self.current_file = None;
+                        self.dirty = true;
+                        self.reset_project_view_state();
+                        self.canvas.set_tool(ToolMode::Select);
+                        self.toast(ctx, format!("Imported pandapower ({nb} buses, {nbr} branches)"));
+                        self.run_all_analyses();
+                    }
+                    Err(e) => self.toast(ctx, format!("pandapower ERROR: {e}")),
+                }
+            }
+        }
+    }
+
+    pub fn import_csv_dialog(&mut self, ctx: &egui::Context) {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("Spreadsheet CSV (*.csv)", &["csv"])
+            .pick_file()
+        {
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("CSV Import");
+                match import_spreadsheet_csv(stem, &text) {
+                    Ok(proj) => {
+                        let (nb, nbr) = (proj.buses.len(), proj.branches.len());
+                        self.project = proj;
+                        self.current_file = None;
+                        self.dirty = true;
+                        self.reset_project_view_state();
+                        self.canvas.set_tool(ToolMode::Select);
+                        self.toast(ctx, format!("Imported CSV ({nb} buses, {nbr} branches)"));
+                        self.run_all_analyses();
+                    }
+                    Err(e) => self.toast(ctx, format!("CSV ERROR: {e}")),
+                }
+            }
+        }
+    }
+
+    pub fn pin_baseline_snapshot(&mut self, ctx: &egui::Context) {
+        self.baseline_project = Some(self.project.clone());
+        self.scenario_cmp = compare_scenarios(&self.project, &self.project).ok();
+        self.toast(ctx, format!("Pinned scenario baseline: {}", self.project.name));
     }
 
     pub fn check_for_updates(&mut self, ctx: &egui::Context) {

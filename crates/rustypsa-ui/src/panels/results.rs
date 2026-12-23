@@ -250,6 +250,12 @@ pub fn draw_results(app: &mut RustyPsaApp, ui: &mut Ui) {
                     ui.label(RichText::new("Not Applicable: Add at least one Induction Motor using the '+ Motor' tool to run Motor Starting analysis.").color(p.warn));
                 } else {
                     if let Some(first) = ms.motors.first() {
+                        let ode = rustypsa_solver::simulate_motor_runup_ode(0.02, 0.08, 0.04, 0.18, 0.4, first.accel_time_s.max(1.0) * 0.5);
+                        let ode_lbl = if ode.stalled { "STALLED".to_string() } else { format!("{:.2} s", ode.accel_time_s) };
+                        ui.horizontal_wrapped(|ui| {
+                            kpi_chip(ui, "ODE Run-Up", &ode_lbl, if ode.stalled { p.danger } else { p.ok });
+                            kpi_chip(ui, "ODE Min V", &format!("{:.3} pu", ode.min_voltage_pu), if ode.min_voltage_pu >= 0.85 { p.ok } else { p.warn });
+                        });
                         charts::draw_motor_starting_curve(ui, first, p);
                         ui.add_space(8.0);
                     }
@@ -334,6 +340,20 @@ pub fn draw_results(app: &mut RustyPsaApp, ui: &mut Ui) {
                 if tcc.relays.is_empty() {
                     ui.label(RichText::new("Not Applicable: Attach a Protective Relay (50/51) using the '+ Relay' tool to view TCC curves.").color(p.warn));
                 } else {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new("Live Relay Tuning:").small().strong().color(p.text_muted));
+                        let mut tuned = false;
+                        for rly in &mut app.project.relays {
+                            ui.label(RichText::new(&rly.name).small().strong().color(p.accent));
+                            tuned |= ui.add(egui::DragValue::new(&mut rly.pickup_a).range(10.0..=10000.0).speed(10.0).prefix("Ip ").suffix(" A")).changed();
+                            tuned |= ui.add(egui::DragValue::new(&mut rly.tds).range(0.05..=2.0).speed(0.02).prefix("TDS ")).changed();
+                        }
+                        if tuned {
+                            app.dirty = true;
+                            app.results_stale = true;
+                            app.needs_async_rerun = true;
+                        }
+                    });
                     charts::draw_tcc_chart(ui, tcc, p);
                     ui.add_space(8.0);
                     egui::Grid::new("tcc_tbl").striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
@@ -379,6 +399,12 @@ pub fn draw_results(app: &mut RustyPsaApp, ui: &mut Ui) {
 
         ResultTab::Stability => {
             if let Some(stab) = &app.stab_result {
+                if let Some(d_cr) = rustypsa_solver::equal_area_critical_angle_deg(0.8, 1.8, 0.4, 1.2) {
+                    ui.horizontal_wrapped(|ui| {
+                        kpi_chip(ui, "SMIB EAC δ_cr", &format!("{d_cr:.1}°"), p.accent);
+                        kpi_chip(ui, "Max Angle", &format!("{:.1}°", stab.max_angle_deg), if stab.stable { p.ok } else { p.danger });
+                    });
+                }
                 charts::draw_stability_chart(ui, stab, p);
             }
         }
@@ -511,6 +537,26 @@ pub fn draw_results(app: &mut RustyPsaApp, ui: &mut Ui) {
             ui.label(RichText::new("EXPERIMENTAL / SCREENING ONLY — simplified estimates, excluded from official reports.").small().strong().color(p.warn));
             if let Some(d) = &app.dc_pq_rel_result {
                 let dc_count = app.project.buses.iter().filter(|b| b.system == rustypsa_core::BusSystem::DC).count();
+                if let Some(dc) = &app.dc_lf_result {
+                    if !dc.buses.is_empty() {
+                        ui.label(RichText::new(format!("DC Load Flow (G*V=I) — {} bus(es), loss {:.4} MW", dc.buses.len(), dc.total_loss_mw)).strong().color(p.accent));
+                        egui::Grid::new("dc_lf_tbl").striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
+                            for h in ["DC Bus", "V (pu)", "V (volts)", "Load (MW)", "Current (A)"] {
+                                ui.label(RichText::new(h).strong().color(p.text_muted));
+                            }
+                            ui.end_row();
+                            for db in &dc.buses {
+                                ui.label(&db.bus_name);
+                                ui.monospace(format!("{:.4}", db.v_pu));
+                                ui.monospace(format!("{:.1}", db.v_volts));
+                                ui.monospace(format!("{:.4}", db.p_load_mw));
+                                ui.monospace(format!("{:.1}", db.i_load_a));
+                                ui.end_row();
+                            }
+                        });
+                        ui.add_space(6.0);
+                    }
+                }
                 let dc_note = if dc_count > 0 {
                     format!("DC System (IEC 61660) — {dc_count} DC Bus(es) Detected")
                 } else {
@@ -563,23 +609,45 @@ pub fn draw_results(app: &mut RustyPsaApp, ui: &mut Ui) {
                     ui.label(RichText::new("⚠ Unbalanced 3-phase solver did not converge — do not rely on VUF values.").small().strong().color(p.danger));
                 }
                 ui.add_space(6.0);
-                ui.label(RichText::new("WLS State Estimation & Monte Carlo Load Flow").strong().color(p.phase_b));
+                ui.label(RichText::new("WLS State Estimation (Gauss-Newton) & Monte Carlo Load Flow").strong().color(p.phase_b));
                 ui.horizontal_wrapped(|ui| {
-                    kpi_chip(ui, "SCADA Meas.", &format!("{}", a.wls_measurements), p.text);
-                    kpi_chip(ui, "Max |r|", &format!("{:.4} pu", a.wls_max_residual_pu), if a.wls_bad_data { p.danger } else { p.ok });
-                    kpi_chip(ui, "Bad Data", if a.wls_bad_data { "FLAGGED" } else { "NONE" }, if a.wls_bad_data { p.danger } else { p.ok });
+                    if let Some(wls) = &app.wls_result {
+                        kpi_chip(ui, "WLS Status", if wls.converged { "CONVERGED" } else { "DIVERGED" }, if wls.converged { p.ok } else { p.danger });
+                        kpi_chip(ui, "WLS Max |r|", &format!("{:.4} pu", wls.max_abs_residual), if wls.max_abs_residual > 0.02 { p.danger } else { p.ok });
+                        kpi_chip(ui, "J(x)", &format!("{:.3}", wls.j_objective), p.accent);
+                    } else {
+                        kpi_chip(ui, "SCADA Meas.", &format!("{}", a.wls_measurements), p.text);
+                        kpi_chip(ui, "Max |r|", &format!("{:.4} pu", a.wls_max_residual_pu), if a.wls_bad_data { p.danger } else { p.ok });
+                    }
                     kpi_chip(ui, "MC Trials", &format!("{}", a.mc_trials), p.accent);
                     kpi_chip(ui, "MC V min/mean", &format!("{:.3} / {:.3} pu", a.mc_min_v_pu, a.mc_mean_v_pu), p.ok);
                     kpi_chip(ui, "P95 Loss", &format!("{:.3} MW", a.mc_p95_loss_mw), p.warn);
                 });
                 ui.add_space(6.0);
-                ui.label(RichText::new("PV/DER Hosting Capacity & Frequency / UFLS").strong().color(p.accent_alt));
+                ui.label(RichText::new("PV/DER Hosting Capacity (AC LF Binary Search) & Frequency / UFLS").strong().color(p.accent_alt));
                 ui.horizontal_wrapped(|ui| {
-                    kpi_chip(ui, "Hosting Cap.", &format!("{:.1} MW", a.hosting_capacity_mw), p.ok);
-                    kpi_chip(ui, "Limit", &a.hosting_limit_reason, p.text);
+                    if let Some(hc) = &app.hc_result {
+                        kpi_chip(ui, "Hosting Cap.", &format!("{:.1} MW ({})", hc.max_der_mw, hc.bus_name), p.ok);
+                        kpi_chip(ui, "Limit", &hc.limiting_constraint, p.text);
+                    } else {
+                        kpi_chip(ui, "Hosting Cap.", &format!("{:.1} MW", a.hosting_capacity_mw), p.ok);
+                        kpi_chip(ui, "Limit", &a.hosting_limit_reason, p.text);
+                    }
                     kpi_chip(ui, "Freq Nadir", &format!("{:.2} Hz", a.freq_nadir_hz), p.warn);
                     kpi_chip(ui, "RoCoF", &format!("{:.2} Hz/s", a.rocof_hz_per_s), p.danger);
                     kpi_chip(ui, "UFLS", &a.ufls_stage, p.accent);
+                });
+                ui.add_space(6.0);
+                let mut pin_baseline = false;
+                ui.horizontal(|ui| {
+                    if ui.button("Pin Baseline Snapshot").clicked() {
+                        pin_baseline = true;
+                    }
+                    if let Some(cmp) = &app.scenario_cmp {
+                        kpi_chip(ui, "ΔLoss", &format!("{:+.3} MW", cmp.loss_delta_mw), if cmp.loss_delta_mw <= 0.0 { p.ok } else { p.warn });
+                        kpi_chip(ui, "ΔMin V", &format!("{:+.4} pu", cmp.min_v_delta_pu), if cmp.min_v_delta_pu >= 0.0 { p.ok } else { p.warn });
+                        kpi_chip(ui, "ΔMax Ik''", &format!("{:+.2} kA", cmp.max_ik_delta_ka), p.accent);
+                    }
                 });
                 ui.add_space(6.0);
                 ui.label(RichText::new("5-Year Load Forecast (+4.5%/yr)").strong().color(p.ok));
@@ -597,6 +665,9 @@ pub fn draw_results(app: &mut RustyPsaApp, ui: &mut Ui) {
                         ui.end_row();
                     }
                 });
+                if pin_baseline {
+                    app.pin_baseline_snapshot(ui.ctx());
+                }
             }
         }
 
