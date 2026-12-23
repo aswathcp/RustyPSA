@@ -263,10 +263,11 @@ fn build_sequence_ybus_inner(
         }
     }
 
-    // Tiny grounding shunt on DC buses in Y1/Y2 so matrix stays invertible (results masked in SC)
+    // Tiny grounding shunt on DC or isolated AC buses (e.g., behind an open breaker/coupler)
+    // in Y1/Y2 so the matrix stays invertible and isolated buses report ~0 kA fault current.
     if !matches!(seq, Sequence::Zero) {
-        for (i, bus) in project.buses.iter().enumerate() {
-            if bus.system == rustypsa_core::BusSystem::DC && y[i * n + i].norm() < 1e-10 {
+        for (i, _bus) in project.buses.iter().enumerate() {
+            if y[i * n + i].norm() < 1e-10 {
                 y[i * n + i] += Complex64::new(1e-6, 0.0);
             }
         }

@@ -853,3 +853,47 @@ fn zip_load_models_match_hand_calculations() {
     assert!((v_z - (1.0 / 1.1)).abs() < 1e-4, "Constant Z V={v_z:.6}");
     assert!((p_z - (100.0 / 1.21)).abs() < 1e-2, "Constant Z P={p_z:.4}");
 }
+
+#[test]
+fn switching_devices_isolate_bus_sections_and_roundtrip() {
+    use rustypsa_core::{Branch, BranchKind, BusType, Generator, Load, Project};
+
+    assert!(BranchKind::Breaker.is_switching_device());
+    assert!(BranchKind::Switch.is_switching_device());
+    assert!(BranchKind::Fuse.is_switching_device());
+    assert!(BranchKind::BusCoupler.is_switching_device());
+    assert!(!BranchKind::Line.is_switching_device());
+    assert!(!BranchKind::Transformer.is_switching_device());
+    assert!(!BranchKind::Cable.is_switching_device());
+
+    let mut p = Project::new("Coupler Test", "3.2 switching devices");
+    let b1 = p.add_bus("Sec A", 11.0, BusType::Slack, 0.0, 0.0);
+    let b2 = p.add_bus("Sec B", 11.0, BusType::PQ, 0.0, 0.0);
+    let gid = p.alloc_id();
+    p.generators.push(Generator::utility_grid(gid, "Grid", b1, 250.0, 0.1, 1.0));
+    let lid = p.alloc_id();
+    p.loads.push(Load::new(lid, "L-B", b2, 5.0, 2.0));
+    let bc_id = p.alloc_id();
+    p.branches.push(Branch::bus_coupler(bc_id, "BC-1", b1, b2, 40.0, true));
+
+    // Closed: both sections carry equal voltage & fault current
+    let lf_closed = run_load_flow(&p).expect("closed coupler LF");
+    let v2_closed = lf_closed.buses.iter().find(|b| b.bus_id == b2).unwrap().v_pu;
+    assert!((v2_closed - 1.0).abs() < 1e-3, "Closed coupler V2={v2_closed:.5}");
+    let sc_closed = run_short_circuit(&p).expect("closed coupler SC");
+    let ik1 = sc_closed.buses.iter().find(|b| b.bus_id == b1).unwrap().ik_3ph_ka;
+    let ik2_closed = sc_closed.buses.iter().find(|b| b.bus_id == b2).unwrap().ik_3ph_ka;
+    assert!((ik1 - ik2_closed).abs() / ik1 < 0.01, "Closed coupler Ik1={ik1:.3} vs Ik2={ik2_closed:.3}");
+
+    // Open: Sec B is isolated from the grid fault source
+    p.branches[0].in_service = false;
+    let sc_open = run_short_circuit(&p).expect("open coupler SC");
+    let ik2_open = sc_open.buses.iter().find(|b| b.bus_id == b2).unwrap().ik_3ph_ka;
+    assert!(ik2_open < 0.01, "Open coupler must isolate Sec B fault current, got {ik2_open:.4} kA");
+
+    // JSON round-trip preserves BusCoupler kind and OPEN state
+    let json = p.to_rpsa_json().expect("serialize");
+    let rt = Project::from_json_str(&json).expect("deserialize");
+    assert_eq!(rt.branches[0].kind, BranchKind::BusCoupler);
+    assert!(!rt.branches[0].in_service);
+}

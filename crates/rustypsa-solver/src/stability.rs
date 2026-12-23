@@ -67,8 +67,13 @@ pub fn run_transient_stability(project: &Project, lf: Option<&LoadFlowResult>) -
                 if let Ok(z_ext) = crate::matrix::invert_complex(&y_net, index.n) {
                     diag[target_i] = z_ext[target_i * index.n + target_i].im.abs().max(1e-4);
                 }
-                let x_th = diag[target_i];
-                let pre = (1.05 / x_th).min(10.0);
+                let has_network_path = (0..index.n).any(|j| j != target_i && y1[target_i * index.n + j].norm() > 1e-10);
+                let x_th = if !has_network_path || z1[target_i * index.n + target_i].norm() > 1e4 {
+                    f64::INFINITY
+                } else {
+                    diag[target_i]
+                };
+                let pre = if x_th.is_finite() { (1.05 / x_th).min(10.0) } else { 0.0 };
                 (pre, pre * 0.85, Some((index, diag)))
             } else {
                 (0.0, 0.0, None)

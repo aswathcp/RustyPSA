@@ -623,11 +623,33 @@ impl SldCanvas {
                 painter.circle_stroke(c2, r, Stroke::new(2.0_f32, palette.accent));
             } else if br.kind == BranchKind::Cable {
                 painter.rect_filled(Rect::from_center_size(mid, Vec2::new(14.0 * self.zoom, 7.0 * self.zoom)), 2.0_f32, palette.accent);
+            } else if br.kind == BranchKind::Breaker || br.kind == BranchKind::BusCoupler {
+                let s = 12.0_f32 * self.zoom.clamp(0.7, 1.4);
+                let r = Rect::from_center_size(mid, Vec2::splat(s));
+                if br.in_service {
+                    painter.rect_filled(r, 1.5_f32, palette.danger);
+                } else {
+                    painter.rect_filled(r, 1.5_f32, palette.bg_canvas);
+                    painter.rect_stroke(r, 1.5_f32, Stroke::new(2.0_f32, palette.ok), egui::StrokeKind::Inside);
+                }
+            } else if br.kind == BranchKind::Switch {
+                let d = 8.0_f32 * self.zoom.clamp(0.7, 1.4);
+                let a = Pos2::new(mid.x - d, mid.y);
+                let b = if br.in_service { Pos2::new(mid.x + d, mid.y) } else { Pos2::new(mid.x + d * 0.7, mid.y - d * 0.9) };
+                painter.circle_filled(a, 2.5, palette.text);
+                painter.circle_filled(Pos2::new(mid.x + d, mid.y), 2.5, palette.text);
+                painter.line_segment([a, b], Stroke::new(2.2_f32, if br.in_service { palette.danger } else { palette.ok }));
+            } else if br.kind == BranchKind::Fuse {
+                let r = Rect::from_center_size(mid, Vec2::new(15.0 * self.zoom.clamp(0.7, 1.4), 7.5 * self.zoom.clamp(0.7, 1.4)));
+                painter.rect_filled(r, 1.0_f32, palette.bg_canvas);
+                painter.rect_stroke(r, 1.0_f32, Stroke::new(1.8_f32, if br.in_service { palette.warn } else { palette.danger }), egui::StrokeKind::Inside);
             }
 
             // Hide detailed branch label pills when zoomed far out to prevent clutter/overlap
             if self.zoom >= 0.45 || is_sel {
-                let label = if self.overlay == OverlayMode::LoadFlow {
+                let label = if !br.in_service {
+                    format!("{} [OPEN]", br.name)
+                } else if self.overlay == OverlayMode::LoadFlow {
                     if let Some(bfr) = bf {
                         format!("{}  {:.1} MW ({:.0}%)", br.name, bfr.p_from_mw.abs(), bfr.loading_pct)
                     } else {

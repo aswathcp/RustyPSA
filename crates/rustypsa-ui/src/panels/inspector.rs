@@ -191,6 +191,10 @@ pub fn draw_inspector(app: &mut RustyPsaApp, ui: &mut Ui) -> bool {
                         changed |= ui.selectable_value(&mut br.kind, BranchKind::Line, "Overhead Line").changed();
                         changed |= ui.selectable_value(&mut br.kind, BranchKind::Transformer, "Transformer").changed();
                         changed |= ui.selectable_value(&mut br.kind, BranchKind::Cable, "Cable").changed();
+                        changed |= ui.selectable_value(&mut br.kind, BranchKind::Breaker, "Circuit Breaker").changed();
+                        changed |= ui.selectable_value(&mut br.kind, BranchKind::Switch, "Isolator Switch").changed();
+                        changed |= ui.selectable_value(&mut br.kind, BranchKind::Fuse, "Fuse").changed();
+                        changed |= ui.selectable_value(&mut br.kind, BranchKind::BusCoupler, "Bus Coupler").changed();
                     });
                     ui.end_row();
                     ui.label("R (pu)");

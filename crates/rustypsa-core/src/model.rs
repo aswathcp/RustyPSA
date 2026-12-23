@@ -336,6 +336,10 @@ pub enum BranchKind {
     Line,
     Transformer,
     Cable,
+    Breaker,
+    Switch,
+    Fuse,
+    BusCoupler,
 }
 
 impl BranchKind {
@@ -344,7 +348,18 @@ impl BranchKind {
             BranchKind::Line => "Overhead Line",
             BranchKind::Transformer => "Transformer",
             BranchKind::Cable => "Cable",
+            BranchKind::Breaker => "Circuit Breaker",
+            BranchKind::Switch => "Isolator Switch",
+            BranchKind::Fuse => "Fuse",
+            BranchKind::BusCoupler => "Bus Coupler",
         }
+    }
+
+    pub fn is_switching_device(self) -> bool {
+        matches!(
+            self,
+            BranchKind::Breaker | BranchKind::Switch | BranchKind::Fuse | BranchKind::BusCoupler
+        )
     }
 }
 
@@ -552,6 +567,52 @@ impl Branch {
             in_service: true,
             cable,
         }
+    }
+
+    pub fn switching_device(
+        id: ElementId,
+        name: impl Into<String>,
+        from_bus: ElementId,
+        to_bus: ElementId,
+        kind: BranchKind,
+        rating_mva: f64,
+        closed: bool,
+    ) -> Self {
+        Self {
+            id,
+            name: name.into(),
+            from_bus,
+            to_bus,
+            kind,
+            r_pu: 1e-6,
+            x_pu: 1e-5,
+            b_pu: 0.0,
+            r0_pu: 1e-6,
+            x0_pu: 1e-5,
+            rating_mva,
+            length_km: 0.0,
+            tap_ratio: 1.0,
+            phase_shift_deg: 0.0,
+            vector_group: String::new(),
+            in_service: closed,
+            cable: CableSpec::default(),
+        }
+    }
+
+    pub fn breaker(id: ElementId, name: impl Into<String>, from_bus: ElementId, to_bus: ElementId, rating_mva: f64, closed: bool) -> Self {
+        Self::switching_device(id, name, from_bus, to_bus, BranchKind::Breaker, rating_mva, closed)
+    }
+
+    pub fn switch(id: ElementId, name: impl Into<String>, from_bus: ElementId, to_bus: ElementId, rating_mva: f64, closed: bool) -> Self {
+        Self::switching_device(id, name, from_bus, to_bus, BranchKind::Switch, rating_mva, closed)
+    }
+
+    pub fn fuse(id: ElementId, name: impl Into<String>, from_bus: ElementId, to_bus: ElementId, rating_mva: f64, closed: bool) -> Self {
+        Self::switching_device(id, name, from_bus, to_bus, BranchKind::Fuse, rating_mva, closed)
+    }
+
+    pub fn bus_coupler(id: ElementId, name: impl Into<String>, from_bus: ElementId, to_bus: ElementId, rating_mva: f64, closed: bool) -> Self {
+        Self::switching_device(id, name, from_bus, to_bus, BranchKind::BusCoupler, rating_mva, closed)
     }
 
     /// Convert transformer nameplate `%Z` and `X/R` on `self.rating_mva` to system `base_mva` per-unit.

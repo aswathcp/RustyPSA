@@ -226,6 +226,10 @@ pub fn draw_sidebar(app: &mut RustyPsaApp, ui: &mut Ui) {
                     BranchKind::Line => "LN",
                     BranchKind::Transformer => "TX",
                     BranchKind::Cable => "CB",
+                    BranchKind::Breaker => "BK",
+                    BranchKind::Switch => "SW",
+                    BranchKind::Fuse => "FU",
+                    BranchKind::BusCoupler => "BC",
                 };
                 let text = format!("[{tag}] {}", br.name);
                 let btn = if sel {
