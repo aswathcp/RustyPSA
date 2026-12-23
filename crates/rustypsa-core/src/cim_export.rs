@@ -65,11 +65,12 @@ pub fn export_opendss(project: &Project) -> String {
         if br.kind == BranchKind::Transformer {
             let kva = (br.rating_mva * 1000.0).max(10.0);
             let scale = br.rating_mva.max(0.1) / base_mva;
-            let r_pct = (br.r_pu * scale * 100.0).max(0.05);
-            let xhl_pct = (br.x_pu * scale * 100.0).max(0.5);
+            let r_pct = (br.r_pu * scale * 100.0).max(0.0);
+            let xhl_pct = (br.x_pu * scale * 100.0).max(0.1);
+            let tap = if br.tap_ratio.abs() > 1e-6 { br.tap_ratio } else { 1.0 };
             let _ = writeln!(
                 out,
-                "New Transformer.{} buses=[{}, {}] kvs=[{:.3}, {:.3}] kvas=[{:.0}, {:.0}] XHL={:.3} %R={:.3}",
+                "New Transformer.{} buses=[{}, {}] kvs=[{:.3}, {:.3}] kvas=[{:.0}, {:.0}] XHL={:.4} %R={:.4} tap={:.4}",
                 dss_ident(&br.name),
                 dss_ident(&fb.name),
                 dss_ident(&tb.name),
@@ -79,16 +80,17 @@ pub fn export_opendss(project: &Project) -> String {
                 kva,
                 xhl_pct,
                 r_pct,
+                tap,
             );
         } else {
             let len_km = br.length_km.max(0.01);
             let z_base = (fb.nominal_kv.max(0.1) * fb.nominal_kv.max(0.1)) / base_mva;
-            let r1 = (br.r_pu * z_base / len_km).max(0.0001);
+            let r1 = (br.r_pu * z_base / len_km).max(0.0);
             let x1 = (br.x_pu * z_base / len_km).max(0.0001);
             let normamps = ((br.rating_mva * 1000.0) / (3.0_f64.sqrt() * fb.nominal_kv.max(0.1))).max(10.0);
             let _ = writeln!(
                 out,
-                "New Line.{} bus1={} bus2={} length={:.3} r1={:.5} x1={:.5} normamps={:.1}",
+                "New Line.{} bus1={} bus2={} length={:.3} r1={:.6} x1={:.6} normamps={:.1}",
                 dss_ident(&br.name),
                 dss_ident(&fb.name),
                 dss_ident(&tb.name),
@@ -100,7 +102,22 @@ pub fn export_opendss(project: &Project) -> String {
         }
     }
 
-    // Additional generators
+    // Bus shunt capacitors
+    for b in &project.buses {
+        if b.system == crate::model::BusSystem::DC || b.shunt_b_mvar.abs() <= 1e-6 {
+            continue;
+        }
+        let _ = writeln!(
+            out,
+            "New Capacitor.Cap_{} bus1={} kv={:.3} kVAR={:.2}",
+            dss_ident(&b.name),
+            dss_ident(&b.name),
+            b.nominal_kv.max(0.1),
+            b.shunt_b_mvar * 1000.0,
+        );
+    }
+
+    // Additional generators (with PV voltage setpoint)
     for g in &project.generators {
         if !g.in_service || Some(g.id) == source_gen_id {
             continue;
@@ -108,11 +125,30 @@ pub fn export_opendss(project: &Project) -> String {
         let Some(b) = project.find_bus(g.bus_id) else { continue };
         let _ = writeln!(
             out,
-            "New Generator.{} bus1={} kv={:.3} kW={:.1}",
+            "New Generator.{} bus1={} kv={:.3} kW={:.1} kVA={:.1} vpu={:.4}",
             dss_ident(&g.name),
             dss_ident(&b.name),
             b.nominal_kv.max(0.1),
             g.p_mw * 1000.0,
+            g.s_rated_mva.max(1.0) * 1000.0,
+            b.v_set_pu.clamp(0.85, 1.15),
+        );
+    }
+
+    // Induction motors (exported as equivalent kW/kVAR loads tagged for round-trip)
+    for m in &project.motors {
+        if !m.in_service {
+            continue;
+        }
+        let Some(b) = project.find_bus(m.bus_id) else { continue };
+        let _ = writeln!(
+            out,
+            "New Load.Motor_{} bus1={} kv={:.3} kW={:.2} kVAR={:.2}",
+            dss_ident(&m.name),
+            dss_ident(&b.name),
+            b.nominal_kv.max(0.1),
+            m.input_mw() * 1000.0,
+            m.input_mvar() * 1000.0,
         );
     }
 

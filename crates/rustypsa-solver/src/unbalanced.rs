@@ -1,5 +1,5 @@
 use num_complex::Complex64;
-use rustypsa_core::{BusType, ElementId, Project};
+use rustypsa_core::{BusSystem, BusType, ElementId, Project};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -25,13 +25,19 @@ pub struct UnbalancedLoadFlowResult {
     pub buses: Vec<UnbalancedBusResult>,
 }
 
-/// True 3-phase phase-frame (a-b-c) unbalanced load flow using Carson-like
-/// 3x3 self/mutual branch impedance matrices and symmetrical component VUF extraction.
-///
-/// Uses Gauss-Seidel / Z-bus current injection in phase frame `[Va, Vb, Vc]`,
-/// applying realistic deterministic phase-load asymmetry `(1.05, 0.98, 0.97)`
-/// when explicit per-phase load splits are not supplied.
+/// True 3-phase phase-frame (a-b-c) load flow using symmetrical-component-consistent
+/// 3x3 self/mutual branch impedance matrices:
+///   Z_m = (Z_0 - Z_1) / 3,  Z_s = Z_1 + Z_m
+/// so that for any balanced input the effective positive-sequence impedance is exactly `Z_1`.
 pub fn run_unbalanced_load_flow(project: &Project) -> UnbalancedLoadFlowResult {
+    run_unbalanced_load_flow_with_asym(project, [1.0, 1.0, 1.0])
+}
+
+/// Run 3-phase phase-frame load flow with explicit per-phase load scaling `[a, b, c]`.
+pub fn run_unbalanced_load_flow_with_asym(
+    project: &Project,
+    asym: [f64; 3],
+) -> UnbalancedLoadFlowResult {
     let n = project.buses.len();
     if n == 0 {
         return UnbalancedLoadFlowResult {
@@ -47,7 +53,7 @@ pub fn run_unbalanced_load_flow(project: &Project) -> UnbalancedLoadFlowResult {
     let slack_idx = project
         .buses
         .iter()
-        .position(|b| b.bus_type == BusType::Slack)
+        .position(|b| b.system == BusSystem::AC && b.bus_type == BusType::Slack)
         .unwrap_or(0);
 
     // Initialize balanced 3-phase voltages [Va, Vb, Vc] per bus
@@ -55,7 +61,11 @@ pub fn run_unbalanced_load_flow(project: &Project) -> UnbalancedLoadFlowResult {
         .buses
         .iter()
         .map(|b| {
-            let vm = b.v_set_pu.clamp(0.85, 1.15);
+            let vm = if b.bus_type == BusType::Slack || b.bus_type == BusType::PV {
+                b.v_set_pu.clamp(0.85, 1.15)
+            } else {
+                1.0
+            };
             [
                 Complex64::new(vm, 0.0),
                 Complex64::from_polar(vm, -120.0_f64.to_radians()),
@@ -64,15 +74,29 @@ pub fn run_unbalanced_load_flow(project: &Project) -> UnbalancedLoadFlowResult {
         })
         .collect();
 
-    // Build 3-phase coupled admittance blocks Y[i][j] (3x3 flattened)
     let mut bus_idx = std::collections::HashMap::new();
     for (i, b) in project.buses.iter().enumerate() {
         bus_idx.insert(b.id, i);
     }
 
-    // Store adjacency of 3x3 branch admittances for fast GS sweeps
+    let base_mva = project.settings.base_mva.max(1e-6);
+
+    // Store 3x3 diagonal and off-diagonal admittance blocks (including shunts & taps)
     let mut y_diag = vec![[[Complex64::new(0.0, 0.0); 3]; 3]; n];
     let mut y_off: Vec<Vec<(usize, [[Complex64; 3]; 3])>> = vec![Vec::new(); n];
+
+    // Bus shunt capacitors/reactors
+    for (i, b) in project.buses.iter().enumerate() {
+        if b.system == BusSystem::DC {
+            continue;
+        }
+        if b.shunt_b_mvar.abs() > 1e-12 {
+            let y_sh = Complex64::new(0.0, b.shunt_b_mvar / base_mva);
+            for ph in 0..3 {
+                y_diag[i][ph][ph] += y_sh;
+            }
+        }
+    }
 
     for br in &project.branches {
         if !br.in_service {
@@ -81,47 +105,78 @@ pub fn run_unbalanced_load_flow(project: &Project) -> UnbalancedLoadFlowResult {
         let (Some(&f), Some(&t)) = (bus_idx.get(&br.from_bus), bus_idx.get(&br.to_bus)) else {
             continue;
         };
-        if f == t {
+        if f == t
+            || project.buses[f].system == BusSystem::DC
+            || project.buses[t].system == BusSystem::DC
+        {
             continue;
         }
-        let zs = Complex64::new(br.r_pu.max(1e-4), br.x_pu.max(1e-4));
-        let zm = zs * 0.22; // typical mutual coupling between phases a-b-c
-        // Invert symmetric 3x3 matrix [zs zm zm; zm zs zm; zm zm zs] analytically:
-        // inv_diag = (zs + zm) / ((zs - zm)(zs + 2zm)), inv_off = -zm / ((zs - zm)(zs + 2zm))
+        let z1 = Complex64::new(br.r_pu, br.x_pu);
+        if z1.norm() < 1e-12 {
+            continue;
+        }
+        // Symmetrical-component-exact self/mutual phase impedance matrix:
+        // z_m = (z_0 - z_1) / 3, z_s = z_1 + z_m => positive-sequence eigenvalue is exactly z_1.
+        let z0 = if br.r0_pu > 0.0 || br.x0_pu > 0.0 {
+            Complex64::new(br.r0_pu, br.x0_pu)
+        } else {
+            z1 * 2.5
+        };
+        let zm = (z0 - z1) / 3.0;
+        let zs = z1 + zm;
+
+        // Invert symmetric 3x3 matrix [zs zm zm; zm zs zm; zm zm zs] analytically
         let denom = (zs - zm) * (zs + zm * 2.0);
         if denom.norm() < 1e-12 {
             continue;
         }
         let y_s = (zs + zm) / denom;
         let y_m = -zm / denom;
-        let blk = [
+        let y_series = [
             [y_s, y_m, y_m],
             [y_m, y_s, y_m],
             [y_m, y_m, y_s],
         ];
+        let y_shunt = Complex64::new(0.0, br.b_pu * 0.5);
+        let tap = if br.tap_ratio.abs() > 1e-6 {
+            br.tap_ratio
+        } else {
+            1.0
+        };
+        let a_tap = Complex64::from_polar(tap, br.phase_shift_deg.to_radians());
+        let a_conj = a_tap.conj();
+        let a_sq = a_tap * a_conj;
+
+        let mut blk_ft = [[Complex64::new(0.0, 0.0); 3]; 3];
+        let mut blk_tf = [[Complex64::new(0.0, 0.0); 3]; 3];
         for r in 0..3 {
             for c in 0..3 {
-                y_diag[f][r][c] += blk[r][c];
-                y_diag[t][r][c] += blk[r][c];
+                y_diag[f][r][c] += y_series[r][c] / a_sq;
+                y_diag[t][r][c] += y_series[r][c];
+                blk_ft[r][c] = y_series[r][c] / a_conj;
+                blk_tf[r][c] = y_series[r][c] / a_tap;
             }
+            y_diag[f][r][r] += y_shunt / a_sq;
+            y_diag[t][r][r] += y_shunt;
         }
-        y_off[f].push((t, blk));
-        y_off[t].push((f, blk));
+        y_off[f].push((t, blk_ft));
+        y_off[t].push((f, blk_tf));
     }
 
     // Per-phase complex power injections S_pu[bus][phase]
-    let base_mva = project.settings.base_mva.max(1.0);
     let mut s_inj = vec![[Complex64::new(0.0, 0.0); 3]; n];
-    // Deterministic slight phase unbalance for industrial/distribution realism
-    let asym = [1.06, 0.98, 0.96];
     for l in &project.loads {
         if !l.in_service {
             continue;
         }
         if let Some(&i) = bus_idx.get(&l.bus_id) {
+            if project.buses[i].system == BusSystem::DC {
+                continue;
+            }
+            // On a 3-phase S_base, per-phase S_base is S_base/3, so (S/3)/(S_base/3) = S/S_base
             for ph in 0..3 {
-                let p = (l.p_mw / 3.0) * asym[ph] / base_mva;
-                let q = (l.q_mvar / 3.0) * asym[ph] / base_mva;
+                let p = l.p_mw * asym[ph] / base_mva;
+                let q = l.q_mvar * asym[ph] / base_mva;
                 s_inj[i][ph] -= Complex64::new(p, q);
             }
         }
@@ -131,8 +186,11 @@ pub fn run_unbalanced_load_flow(project: &Project) -> UnbalancedLoadFlowResult {
             continue;
         }
         if let Some(&i) = bus_idx.get(&m.bus_id) {
-            let pm = m.input_mw() / 3.0 / base_mva;
-            let qm = m.input_mvar() / 3.0 / base_mva;
+            if project.buses[i].system == BusSystem::DC {
+                continue;
+            }
+            let pm = m.input_mw() / base_mva;
+            let qm = m.input_mvar() / base_mva;
             for ph in 0..3 {
                 s_inj[i][ph] -= Complex64::new(pm, qm);
             }
@@ -143,56 +201,82 @@ pub fn run_unbalanced_load_flow(project: &Project) -> UnbalancedLoadFlowResult {
             continue;
         }
         if let Some(&i) = bus_idx.get(&g.bus_id) {
-            if i != slack_idx {
-                for ph in 0..3 {
-                    s_inj[i][ph] += Complex64::new((g.p_mw / 3.0) / base_mva, 0.0);
-                }
+            if project.buses[i].system == BusSystem::DC || i == slack_idx {
+                continue;
+            }
+            for ph in 0..3 {
+                s_inj[i][ph] += Complex64::new(g.p_mw / base_mva, 0.0);
             }
         }
     }
 
-    // Solve in phase frame via damped Gauss-Seidel (up to 60 iterations)
+    // Solve in phase frame via Gauss-Seidel (up to 400 iterations, tight tolerance)
     let mut converged = false;
     let mut iterations = 0;
-    for iter in 1..=60 {
+    for iter in 1..=400 {
         iterations = iter;
         let mut max_dv = 0.0_f64;
         for i in 0..n {
-            if i == slack_idx {
+            if i == slack_idx || project.buses[i].system == BusSystem::DC {
                 continue;
             }
             if y_diag[i][0][0].norm() < 1e-10 {
                 continue;
             }
+            let is_pv = project.buses[i].bus_type == BusType::PV;
+            let v_set = project.buses[i].v_set_pu.clamp(0.85, 1.15);
             let v_old = v[i];
             for ph in 0..3 {
                 if v[i][ph].norm() < 0.05 {
                     continue;
                 }
-                let i_inj = (s_inj[i][ph] / v[i][ph]).conj();
+                let s_eff = if is_pv {
+                    // Estimate Q injection needed to hold voltage magnitude at PV bus
+                    let mut i_net = Complex64::new(0.0, 0.0);
+                    for c in 0..3 {
+                        i_net += y_diag[i][ph][c] * v[i][c];
+                    }
+                    for (j, blk) in &y_off[i] {
+                        for c in 0..3 {
+                            i_net -= blk[ph][c] * v[*j][c];
+                        }
+                    }
+                    let q_calc = (v[i][ph] * i_net.conj()).im;
+                    Complex64::new(s_inj[i][ph].re, q_calc)
+                } else {
+                    s_inj[i][ph]
+                };
+
+                let i_inj = (s_eff / v[i][ph]).conj();
                 let mut sum_off = Complex64::new(0.0, 0.0);
                 for (j, blk) in &y_off[i] {
                     for c in 0..3 {
                         sum_off += blk[ph][c] * v[*j][c];
                     }
                 }
-                // Off-diagonal phase coupling within same bus: move to RHS with minus sign
                 for c in 0..3 {
                     if c != ph {
                         sum_off -= y_diag[i][ph][c] * v[i][c];
                     }
                 }
-                let v_new = (i_inj + sum_off) / y_diag[i][ph][ph];
-                let v_damped = v[i][ph] * 0.4 + v_new * 0.6;
-                if v_damped.is_finite() {
-                    v[i][ph] = v_damped;
+                let mut v_new = (i_inj + sum_off) / y_diag[i][ph][ph];
+                if is_pv && v_new.norm() > 1e-6 {
+                    v_new = Complex64::from_polar(v_set, v_new.arg());
+                }
+                if v_new.is_finite() {
+                    let v_damped = v[i][ph] * 0.25 + v_new * 0.75;
+                    v[i][ph] = if is_pv && v_damped.norm() > 1e-6 {
+                        Complex64::from_polar(v_set, v_damped.arg())
+                    } else {
+                        v_damped
+                    };
                 }
             }
             for ph in 0..3 {
                 max_dv = max_dv.max((v[i][ph] - v_old[ph]).norm());
             }
         }
-        if max_dv < 1e-4 {
+        if max_dv < 1e-6 {
             converged = true;
             break;
         }
@@ -204,6 +288,20 @@ pub fn run_unbalanced_load_flow(project: &Project) -> UnbalancedLoadFlowResult {
         .iter()
         .enumerate()
         .map(|(i, b)| {
+            if b.system == BusSystem::DC {
+                return UnbalancedBusResult {
+                    bus_id: b.id,
+                    bus_name: b.name.clone(),
+                    va_pu: 0.0,
+                    vb_pu: 0.0,
+                    vc_pu: 0.0,
+                    ang_a_deg: 0.0,
+                    ang_b_deg: 0.0,
+                    ang_c_deg: 0.0,
+                    vuf_pct: 0.0,
+                    compliant_iec: true,
+                };
+            }
             let va = v[i][0];
             let vb = v[i][1];
             let vc = v[i][2];

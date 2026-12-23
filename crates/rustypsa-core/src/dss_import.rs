@@ -31,6 +31,8 @@ pub fn import_opendss(dss_text: &str, project_name: &str) -> Result<Project, Str
                 }
                 if bt == BusType::Slack {
                     b.bus_type = BusType::Slack;
+                } else if bt == BusType::PV && b.bus_type == BusType::PQ {
+                    b.bus_type = BusType::PV;
                 }
             }
             return id;
@@ -147,17 +149,26 @@ pub fn import_opendss(dss_text: &str, project_name: &str) -> Result<Project, Str
             let mva = (kvas.first().copied().unwrap_or(10_000.0) / 1000.0).max(0.1);
             let xhl_pct = get_f64(&kv_pairs, "xhl").unwrap_or(8.0);
             let r_pct = get_f64(&kv_pairs, "%r").unwrap_or(0.5);
+            let tap = get_f64(&kv_pairs, "tap").unwrap_or(1.0);
 
             let f_id = ensure_bus(&mut p, &mut bus_map, &buses[0], kv1, BusType::PQ);
             let t_id = ensure_bus(&mut p, &mut bus_map, &buses[1], kv2, BusType::PQ);
 
             // Convert transformer %Z on rating MVA to system base MVA
             let scale = p.settings.base_mva / mva;
-            let r_pu = ((r_pct / 100.0) * scale).max(0.001);
-            let x_pu = ((xhl_pct / 100.0) * scale).max(0.01);
+            let r_pu = ((r_pct / 100.0) * scale).max(0.0);
+            let x_pu = ((xhl_pct / 100.0) * scale).max(0.001);
 
             let id = p.alloc_id();
-            p.branches.push(Branch::transformer(id, name, f_id, t_id, r_pu, x_pu, mva, 1.0));
+            p.branches.push(Branch::transformer(id, name, f_id, t_id, r_pu, x_pu, mva, tap));
+        } else if lower.starts_with("new capacitor.") {
+            let Some(b1_raw) = kv_pairs.get("bus1") else { continue };
+            let kv = get_f64(&kv_pairs, "kv").unwrap_or(11.0);
+            let kvar = get_f64(&kv_pairs, "kvar").unwrap_or(0.0);
+            let bid = ensure_bus(&mut p, &mut bus_map, b1_raw, kv, BusType::PQ);
+            if let Some(b) = p.find_bus_mut(bid) {
+                b.shunt_b_mvar += kvar / 1000.0;
+            }
         } else if lower.starts_with("new load.") {
             let name = extract_obj_name(line, "load.");
             let Some(b1_raw) = kv_pairs.get("bus1") else { continue };
@@ -177,10 +188,18 @@ pub fn import_opendss(dss_text: &str, project_name: &str) -> Result<Project, Str
             let Some(b1_raw) = kv_pairs.get("bus1") else { continue };
             let kv = get_f64(&kv_pairs, "kv").unwrap_or(11.0);
             let kw = get_f64(&kv_pairs, "kw").unwrap_or(1000.0);
+            let kva = get_f64(&kv_pairs, "kva");
+            let vpu = get_f64(&kv_pairs, "vpu")
+                .or_else(|| get_f64(&kv_pairs, "pu"))
+                .unwrap_or(1.0);
             let bid = ensure_bus(&mut p, &mut bus_map, b1_raw, kv, BusType::PV);
+            if let Some(b) = p.find_bus_mut(bid) {
+                b.v_set_pu = vpu.clamp(0.85, 1.15);
+            }
             let gid = p.alloc_id();
             let pmw = kw / 1000.0;
-            p.generators.push(Generator::new(gid, name, bid, pmw, (pmw * 1.25).max(1.0), 1.0));
+            let s_mva = kva.map(|x| x / 1000.0).unwrap_or_else(|| (pmw * 1.25).max(1.0)).max(1.0);
+            p.generators.push(Generator::new(gid, name, bid, pmw, s_mva, vpu));
         }
     }
 

@@ -570,3 +570,47 @@ fn release_1_6_correctness_fixes() {
         tcc_res.cti_checks[0].cti_ms
     );
 }
+
+#[test]
+fn release_1_6_batch2_unbalanced_and_opendss_roundtrip() {
+    // 1.6 Unbalanced 3-phase LF with balanced inputs must converge and match balanced LF within 0.001 pu
+    for (name, proj) in [
+        ("IEEE 5-bus", preset_ieee_5_bus()),
+        ("IEEE 9-bus", preset_ieee_9_bus()),
+        ("IEEE 14-bus", preset_ieee_14_bus()),
+    ] {
+        let bal = run_load_flow(&proj).expect("balanced LF");
+        assert!(bal.converged, "{name} balanced LF failed");
+        let unbal = rustypsa_solver::run_unbalanced_load_flow(&proj);
+        assert!(
+            unbal.converged,
+            "{name} unbalanced LF did not converge in {} iterations",
+            unbal.iterations
+        );
+        for (bb, ub) in bal.buses.iter().zip(unbal.buses.iter()) {
+            let diff = (bb.v_pu - ub.va_pu).abs();
+            assert!(
+                diff < 0.001,
+                "{name} bus {} mismatch: balanced={:.5} pu vs unbalanced Va={:.5} pu (diff={:.5})",
+                bb.bus_name,
+                bb.v_pu,
+                ub.va_pu,
+                diff
+            );
+        }
+    }
+
+    // 1.7 OpenDSS round trip preserves IEEE 14-bus min voltage (taps + vpu + capacitors)
+    let p14 = preset_ieee_14_bus();
+    let lf_orig = run_load_flow(&p14).expect("orig 14-bus LF");
+    let dss_14 = export_opendss(&p14);
+    let rt_14 = import_opendss(&dss_14, "IEEE 14 RT").expect("round-trip 14-bus");
+    let lf_rt = run_load_flow(&rt_14).expect("round-trip 14-bus LF");
+    assert!(lf_rt.converged, "Round-tripped IEEE 14-bus must converge");
+    let min_orig = lf_orig.buses.iter().map(|b| b.v_pu).fold(f64::MAX, f64::min);
+    let min_rt = lf_rt.buses.iter().map(|b| b.v_pu).fold(f64::MAX, f64::min);
+    assert!(
+        (min_orig - min_rt).abs() < 0.02,
+        "IEEE 14-bus min V changed after OpenDSS round trip: orig={min_orig:.4} pu vs rt={min_rt:.4} pu"
+    );
+}

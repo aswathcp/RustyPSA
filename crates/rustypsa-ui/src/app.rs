@@ -225,6 +225,40 @@ pub struct RustyPsaApp {
     pub af_review_confirmed: bool,
 }
 
+pub fn parse_expected_sha256(sums_text: &str, asset_name: &str) -> Option<String> {
+    for line in sums_text.lines() {
+        let mut parts = line.split_whitespace();
+        let (Some(hash), Some(file)) = (parts.next(), parts.next()) else { continue };
+        let clean_file = file.trim_start_matches('*');
+        if clean_file.eq_ignore_ascii_case(asset_name) && hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Some(hash.to_ascii_uppercase());
+        }
+    }
+    None
+}
+
+pub fn verify_sha256_match(actual_hex: &str, expected_hex: &str) -> bool {
+    let a = actual_hex.trim();
+    let e = expected_hex.trim();
+    a.len() == 64 && e.len() == 64 && a.eq_ignore_ascii_case(e)
+}
+
+#[cfg(test)]
+mod update_verify_tests {
+    use super::*;
+
+    #[test]
+    fn updater_refuses_altered_or_missing_sha256() {
+        let good = "a3f5c8e1d2b4f6a7c9e0b1d2f3a4c5e6b7d8f9a0c1e2b3d4f5a6c7e8b9d0f1a2";
+        let altered = "b3f5c8e1d2b4f6a7c9e0b1d2f3a4c5e6b7d8f9a0c1e2b3d4f5a6c7e8b9d0f1a2";
+        let sums = format!("{good}  RustyPSA-windows-x86_64-Setup-v1.5.2.exe\n");
+        let parsed = parse_expected_sha256(&sums, "RustyPSA-windows-x86_64-Setup-v1.5.2.exe").unwrap();
+        assert!(verify_sha256_match(good, &parsed));
+        assert!(!verify_sha256_match(altered, &parsed), "Altered installer hash must be refused");
+        assert!(parse_expected_sha256(&sums, "other.exe").is_none());
+    }
+}
+
 impl RustyPsaApp {
     pub fn new(cc: &eframe::CreationContext<'_>, icon_rgba: Option<(Vec<u8>, u32, u32)>) -> Self {
         let theme = ThemeKind::ObsidianDark;
@@ -907,11 +941,46 @@ impl RustyPsaApp {
             } else {
                 String::new()
             };
+            // Verify against published SHA256SUMS.txt in the same GitHub release
+            let asset_name = asset_url.rsplit('/').next().unwrap_or("");
+            let sums_url = asset_url
+                .rsplit_once('/')
+                .map(|(base, _)| format!("{base}/SHA256SUMS.txt"))
+                .unwrap_or_default();
+            let sums_text = if ok && !sums_url.is_empty() {
+                let mut sc = std::process::Command::new("powershell");
+                sc.args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-Command",
+                    &format!("try {{ (Invoke-WebRequest -Uri '{sums_url}' -UseBasicParsing -TimeoutSec 15).Content }} catch {{ '' }}"),
+                ]);
+                #[cfg(target_os = "windows")]
+                {
+                    use std::os::windows::process::CommandExt;
+                    sc.creation_flags(0x0800_0000);
+                }
+                sc.output()
+                    .ok()
+                    .filter(|o| o.status.success())
+                    .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+            let verified = parse_expected_sha256(&sums_text, asset_name)
+                .map(|exp| verify_sha256_match(&sha256, &exp))
+                .unwrap_or(false);
+            if !verified {
+                let _ = std::fs::remove_file(&dest);
+            }
             if let Ok(mut st) = state.lock() {
-                if ok && !sha256.is_empty() {
+                if ok && verified {
                     *st = UpdateStatus::ReadyToInstall { latest, installer_path: dest, sha256 };
                 } else {
-                    *st = UpdateStatus::Error("Failed to download or verify installer SHA-256 hash.".to_string());
+                    *st = UpdateStatus::Error("Installer SHA-256 verification failed or SHA256SUMS.txt missing — update refused.".to_string());
                 }
             }
             ctx_clone.request_repaint();
