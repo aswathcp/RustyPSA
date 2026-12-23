@@ -945,6 +945,50 @@ impl Project {
         id
     }
 
+    /// Add a 3-winding transformer as an exact star-equivalent (fictitious neutral bus + 3 legs).
+    /// Pairwise impedances (`z_ps_pu`, `z_pt_pu`, `z_st_pu`) are on system `base_mva`.
+    /// Returns `(star_bus_id, [p_leg_id, s_leg_id, t_leg_id])`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_three_winding_transformer(
+        &mut self,
+        name: impl Into<String>,
+        primary_bus: ElementId,
+        secondary_bus: ElementId,
+        tertiary_bus: ElementId,
+        z_ps_pu: f64,
+        z_pt_pu: f64,
+        z_st_pu: f64,
+        rating_mva: f64,
+        x_over_r: f64,
+    ) -> (ElementId, [ElementId; 3]) {
+        let nm = name.into();
+        let xp = 0.5 * (z_ps_pu + z_pt_pu - z_st_pu);
+        let xs = 0.5 * (z_ps_pu + z_st_pu - z_pt_pu);
+        let xt = 0.5 * (z_pt_pu + z_st_pu - z_ps_pu);
+        let xr = x_over_r.max(1.0);
+
+        let (px, py, pkv) = self
+            .find_bus(primary_bus)
+            .map(|b| (b.x, b.y, b.nominal_kv))
+            .unwrap_or((0.0, 0.0, 132.0));
+        let star_id = self.add_bus(format!("{nm}-Star"), pkv, BusType::PQ, px + 80.0, py + 40.0);
+
+        let mut make_leg = |suffix: &str, to: ElementId, x_val: f64| {
+            let id = self.alloc_id();
+            let x_eff = x_val.max(1e-5);
+            let r_eff = x_eff / xr;
+            let mut br = Branch::transformer(id, format!("{nm}-{suffix}"), star_id, to, r_eff, x_eff, rating_mva, 1.0);
+            br.vector_group = "YNyn0".to_string();
+            self.branches.push(br);
+            id
+        };
+
+        let p_leg = make_leg("P", primary_bus, xp);
+        let s_leg = make_leg("S", secondary_bus, xs);
+        let t_leg = make_leg("T", tertiary_bus, xt);
+        (star_id, [p_leg, s_leg, t_leg])
+    }
+
     pub fn remove_bus(&mut self, bus_id: ElementId) {
         self.buses.retain(|b| b.id != bus_id);
         self.branches.retain(|br| br.from_bus != bus_id && br.to_bus != bus_id);

@@ -1055,3 +1055,31 @@ fn scenario_comparison_tracks_capacitor_upgrade_delta() {
     assert_eq!(cmp.bus_deltas.len(), base.buses.len());
     assert_eq!(cmp.branch_deltas.len(), base.branches.len());
 }
+
+#[test]
+fn three_winding_star_and_equal_area_criterion() {
+    use rustypsa_core::{BusType, Project};
+
+    // 3-winding transformer star equivalent: Z_ps=0.12, Z_pt=0.15, Z_st=0.09
+    // => Z_p = 0.09, Z_s = 0.03, Z_t = 0.06
+    let mut p = Project::new("3W Tx", "3.4 star equivalent");
+    let b1 = p.add_bus("HV", 132.0, BusType::Slack, 0.0, 0.0);
+    let b2 = p.add_bus("MV", 33.0, BusType::PQ, 0.0, 0.0);
+    let b3 = p.add_bus("TV", 11.0, BusType::PQ, 0.0, 0.0);
+    let (_star, [lp, ls, lt]) = p.add_three_winding_transformer("T3W", b1, b2, b3, 0.12, 0.15, 0.09, 50.0, 20.0);
+    let xp = p.branches.iter().find(|b| b.id == lp).unwrap().x_pu;
+    let xs = p.branches.iter().find(|b| b.id == ls).unwrap().x_pu;
+    let xt = p.branches.iter().find(|b| b.id == lt).unwrap().x_pu;
+    assert!((xp - 0.09).abs() < 1e-6);
+    assert!((xs - 0.03).abs() < 1e-6);
+    assert!((xt - 0.06).abs() < 1e-6);
+
+    // Equal-Area Criterion textbook check: Pm=0.8, P_pre=1.8, P_fault=0.4, P_post=1.2
+    let d_cr = rustypsa_solver::equal_area_critical_angle_deg(0.8, 1.8, 0.4, 1.2)
+        .expect("valid critical clearing angle");
+    let d0 = (0.8_f64 / 1.8).asin();
+    let dm = std::f64::consts::PI - (0.8_f64 / 1.2).asin();
+    let exp_cos = (0.8 * (dm - d0) + 1.2 * dm.cos() - 0.4 * d0.cos()) / (1.2 - 0.4);
+    let exp_deg = exp_cos.acos().to_degrees();
+    assert!((d_cr - exp_deg).abs() < 1e-4, "EAC d_cr={d_cr:.3} vs expected {exp_deg:.3}");
+}

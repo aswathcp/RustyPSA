@@ -28,6 +28,30 @@ pub struct StabilityResult {
     pub multi_machine: Vec<MultiMachineTrace>,
 }
 
+/// Textbook Single-Machine Infinite-Bus (SMIB) Equal-Area Criterion critical clearing angle (deg).
+/// Computes `delta_cr` where accelerating area during fault equals decelerating area post-fault:
+/// `cos(delta_cr) = [P_m * (delta_max - delta_0) + P_2 * cos(delta_max) - P_1 * cos(delta_0)] / (P_2 - P_1)`.
+pub fn equal_area_critical_angle_deg(
+    p_m: f64,
+    p_max_pre: f64,
+    p_max_fault: f64,
+    p_max_post: f64,
+) -> Option<f64> {
+    if p_max_pre <= 1e-6 || p_max_post <= p_m || p_max_post <= p_max_fault + 1e-6 {
+        return None;
+    }
+    let delta0 = (p_m / p_max_pre).clamp(-1.0, 1.0).asin();
+    let delta_max = std::f64::consts::PI - (p_m / p_max_post).clamp(-1.0, 1.0).asin();
+    let cos_cr = (p_m * (delta_max - delta0)
+        + p_max_post * delta_max.cos()
+        - p_max_fault * delta0.cos())
+        / (p_max_post - p_max_fault);
+    if !(-1.0..=1.0).contains(&cos_cr) {
+        return None;
+    }
+    Some(cos_cr.acos().to_degrees())
+}
+
 /// Single-machine infinite-bus (SMIB) transient stability swing equation solved with RK4.
 pub fn run_transient_stability(project: &Project, lf: Option<&LoadFlowResult>) -> StabilityResult {
     let sp = &project.settings.stability;

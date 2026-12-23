@@ -333,6 +333,13 @@ pub fn export_pdf(path: &Path, b: &ReportBundle<'_>) -> Result<(), String> {
         lines.push((format!("=== {title} ==="), true));
     };
 
+    push_hdr(&mut detail_lines, "0. METHODOLOGY, INPUTS, ASSUMPTIONS & LIMITS");
+    detail_lines.push((format!("Standard: {} | Freq: {:.0} Hz | Base MVA: {:.1} | V limits: {:.3} - {:.3} pu", b.project.settings.standard.label(), b.project.settings.frequency_hz, b.project.settings.base_mva, b.project.settings.min_voltage_pu, b.project.settings.max_voltage_pu), false));
+    detail_lines.push(("AC Load Flow: Newton-Raphson / Gauss-Seidel with ZIP loads (DC buses solved separately via G*V=I).".to_string(), false));
+    detail_lines.push(("Short Circuit: IEC 60909 (c, K_T, K_G, 3*Zn NER, min/max cases) or ANSI C37.010.".to_string(), false));
+    detail_lines.push(("Arc Flash: IEEE 1584-2018 using bolted 3-ph I_bf (no IEC c/K_T/K_G) & relay clearing time where available.".to_string(), false));
+    detail_lines.push(("Note: Sections marked [UNCHECKED / SCREENING] (Stability, OPF) are simplified and not for equipment rating.".to_string(), false));
+
     if let Some(lf) = b.lf {
         push_hdr(&mut detail_lines, "1. LOAD FLOW - BUS RESULTS");
         detail_lines.push((format!("{:<22} {:<4} {:>8} {:>8} {:>9} {:>9} {:>9}", "Bus", "Type", "kV", "V(pu)", "Angle", "Pgen MW", "Pload MW"), true));
