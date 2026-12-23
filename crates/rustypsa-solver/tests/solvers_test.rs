@@ -1011,3 +1011,24 @@ fn dc_network_load_flow_matches_hand_calculations() {
     let exp_v_z = 10.0 / 10.1;
     assert!((res_z.buses[1].v_pu - exp_v_z).abs() < 1e-6, "DC Z V={}", res_z.buses[1].v_pu);
 }
+
+#[test]
+fn study_outcome_interface_reports_verdicts_and_warnings() {
+    use rustypsa_solver::{StudyOutcome, StudyVerdict};
+
+    let p5 = preset_ieee_5_bus();
+    let lf = run_load_flow(&p5).expect("LF");
+    let lf_out = StudyOutcome::from_load_flow(&lf);
+    assert_eq!(lf_out.study, "Load Flow");
+    assert_eq!(lf_out.verdict, StudyVerdict::Pass);
+    assert!(lf_out.warnings.is_empty());
+
+    let dc = rustypsa_solver::run_dc_load_flow(&p5).expect("DC");
+    assert_eq!(StudyOutcome::from_dc_load_flow(&dc).verdict, StudyVerdict::NotRun);
+
+    let plant = preset_industrial_plant();
+    let sc = run_short_circuit(&plant).expect("SC");
+    let sc_out = StudyOutcome::from_short_circuit(&sc);
+    assert_eq!(sc_out.verdict, StudyVerdict::Fail, "Demo plant 35 kA breakers must FAIL SC outcome");
+    assert!(!sc_out.warnings.is_empty());
+}
