@@ -6,9 +6,15 @@ use crate::model::{
 
 /// Import a basic OpenDSS (`.dss`) script into a RustyPSA `Project`.
 ///
-/// Supports `New Circuit`, `New Transformer`, `New Line`, `New Load`,
-/// `New Generator`, and `Set DefaultBaseFrequency`.
+/// Supports `New Circuit`, `New Transformer`, `New Line`, `New Capacitor`, `New Load`,
+/// `New Generator`, `New LineCode`, and `Set DefaultBaseFrequency`.
 pub fn import_opendss(dss_text: &str, project_name: &str) -> Result<Project, String> {
+    import_opendss_with_warnings(dss_text, project_name).map(|(p, _)| p)
+}
+
+/// Import an OpenDSS script and also return human-readable warnings for any skipped/unsupported lines.
+pub fn import_opendss_with_warnings(dss_text: &str, project_name: &str) -> Result<(Project, Vec<String>), String> {
+    let mut warnings: Vec<String> = Vec::new();
     let mut p = Project::new(
         project_name,
         "Imported from OpenDSS (.dss) script via pure-Rust parser.",
@@ -200,6 +206,8 @@ pub fn import_opendss(dss_text: &str, project_name: &str) -> Result<Project, Str
             let pmw = kw / 1000.0;
             let s_mva = kva.map(|x| x / 1000.0).unwrap_or_else(|| (pmw * 1.25).max(1.0)).max(1.0);
             p.generators.push(Generator::new(gid, name, bid, pmw, s_mva, vpu));
+        } else {
+            warnings.push(format!("Skipped unsupported OpenDSS statement: {line}"));
         }
     }
 
@@ -226,7 +234,7 @@ pub fn import_opendss(dss_text: &str, project_name: &str) -> Result<Project, Str
         }
     }
 
-    Ok(p)
+    Ok((p, warnings))
 }
 
 fn extract_obj_name(line: &str, prefix: &str) -> String {

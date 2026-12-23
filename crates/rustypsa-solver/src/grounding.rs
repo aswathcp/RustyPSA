@@ -62,7 +62,7 @@ pub fn run_grounding(project: &Project, sc: Option<&ShortCircuitResult>) -> Grou
                 .map(|b| (b.ik_slg_ka, b.x_over_r))
         })
         .unwrap_or((10.0, 10.0));
-    let split_factor_sf = 0.65;
+    let split_factor_sf = g.split_factor_sf.clamp(0.1, 1.0);
     let decrement_factor_df = ieee80_decrement_factor(x_over_r, project.settings.frequency_hz, t_s);
     let i_g_a = i_slg_ka * 1000.0 * split_factor_sf * decrement_factor_df;
     let gpr = i_g_a * r_g;

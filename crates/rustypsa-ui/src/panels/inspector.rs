@@ -62,6 +62,9 @@ pub fn draw_inspector(app: &mut RustyPsaApp, ui: &mut Ui) -> bool {
                 ui.label("Fault Dur (s)");
                 changed |= ui.add(egui::DragValue::new(&mut g.fault_duration_s).range(0.05..=2.0).speed(0.02)).changed();
                 ui.end_row();
+                ui.label("Split Factor Sf");
+                changed |= ui.add(egui::DragValue::new(&mut g.split_factor_sf).range(0.1..=1.0).speed(0.02)).changed();
+                ui.end_row();
             });
             ui.add_space(8.0);
             ui.separator();

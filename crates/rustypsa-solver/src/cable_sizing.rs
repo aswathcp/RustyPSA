@@ -212,3 +212,27 @@ pub fn run_cable_sizing(
 
     CableSizingResult { cables }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn iec_60364_ampacity_tables_are_monotonic_and_complete() {
+        for (name, tbl) in [
+            ("TrayAir", AMPACITY_TRAY_AIR),
+            ("ConduitWall", AMPACITY_CONDUIT_WALL),
+            ("DirectBuried", AMPACITY_DIRECT_BURIED),
+            ("UndergroundDuct", AMPACITY_UNDERGROUND_DUCT),
+        ] {
+            assert_eq!(tbl.len(), STANDARD_SIZES.len(), "{name} table length mismatch");
+            for pair in tbl.windows(2) {
+                assert!(pair[1].0 > pair[0].0, "{name} sizes not strictly increasing");
+                assert!(pair[1].1 > pair[0].1, "{name} ampacity not strictly increasing at {} mm2", pair[1].0);
+            }
+        }
+        // Check reference 240 mm2 Cu/XLPE values
+        assert_eq!(AMPACITY_TRAY_AIR.iter().find(|&&(s, _)| s == 240.0).unwrap().1, 538.0);
+        assert_eq!(AMPACITY_DIRECT_BURIED.iter().find(|&&(s, _)| s == 240.0).unwrap().1, 404.0);
+    }
+}

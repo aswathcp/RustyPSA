@@ -57,6 +57,9 @@ impl LoadFlowMethod {
     }
 }
 
+fn default_split_factor() -> f64 { 0.65 }
+fn default_format_version() -> u32 { 2 }
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GroundingParams {
     pub soil_resistivity_ohm_m: f64,
@@ -71,6 +74,8 @@ pub struct GroundingParams {
     pub rod_length_m: f64,
     pub fault_duration_s: f64,
     pub body_weight_kg: u32, // 50 or 70 kg per IEEE 80
+    #[serde(default = "default_split_factor")]
+    pub split_factor_sf: f64,
 }
 
 impl Default for GroundingParams {
@@ -88,6 +93,7 @@ impl Default for GroundingParams {
             rod_length_m: 3.0,
             fault_duration_s: 0.5,
             body_weight_kg: 70,
+            split_factor_sf: default_split_factor(),
         }
     }
 }
@@ -789,6 +795,8 @@ impl ProtectiveDevice {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Project {
+    #[serde(default = "default_format_version")]
+    pub format_version: u32,
     pub name: String,
     pub description: String,
     pub settings: SystemSettings,
@@ -805,6 +813,7 @@ pub struct Project {
 impl Project {
     pub fn new(name: impl Into<String>, description: impl Into<String>) -> Self {
         Self {
+            format_version: default_format_version(),
             name: name.into(),
             description: description.into(),
             settings: SystemSettings::default(),
