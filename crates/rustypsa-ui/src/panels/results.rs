@@ -9,43 +9,10 @@ use crate::{
 pub fn draw_results(app: &mut RustyPsaApp, ui: &mut Ui) {
     let p = app.theme.palette();
 
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        let has_motors = !app.project.motors.is_empty();
-        let has_cables = app.project.branches.iter().any(|b| b.kind == rustypsa_core::BranchKind::Cable);
-        let has_relays = !app.project.relays.is_empty();
-        let has_dc = app.project.buses.iter().any(|b| b.system == rustypsa_core::BusSystem::DC);
-        for tab in ResultTab::ALL {
-            let sel = app.active_tab == tab;
-            let applicable = match tab {
-                ResultTab::MotorStarting => has_motors,
-                ResultTab::CableSizing => has_cables,
-                ResultTab::Tcc => has_relays,
-                _ => true,
-            };
-            let title = if !applicable {
-                format!("{} (N/A)", tab.label())
-            } else if tab == ResultTab::DcPqRel && has_dc {
-                format!("{} [DC]", tab.label())
-            } else {
-                tab.label().to_string()
-            };
-            let btn = if sel {
-                egui::Button::new(RichText::new(title).strong().color(p.accent_text))
-                    .fill(p.accent)
-                    .stroke(egui::Stroke::new(1.0_f32, p.accent))
-            } else if !applicable {
-                egui::Button::new(RichText::new(title).color(p.text_muted))
-                    .fill(p.bg_panel)
-                    .stroke(egui::Stroke::new(1.0_f32, p.border))
-            } else {
-                egui::Button::new(RichText::new(title).color(p.text))
-                    .fill(p.bg_elevated)
-                    .stroke(egui::Stroke::new(1.0_f32, p.border))
-            };
-            if ui.add(btn).clicked() {
-                app.active_tab = tab;
-            }
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(app.active_tab.label()).strong().color(p.accent));
+        if app.results_stale {
+            ui.label(RichText::new("•  OUT OF DATE — click Run All").small().strong().color(p.warn));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if let Some(lf) = &app.lf_result {
@@ -55,6 +22,9 @@ pub fn draw_results(app: &mut RustyPsaApp, ui: &mut Ui) {
                     RichText::new(format!("ERR  Not converged (d={:.2e})", lf.max_mismatch_pu)).color(p.danger)
                 };
                 ui.label(status.small());
+            }
+            if ui.small_button("Log").clicked() {
+                app.active_tab = ResultTab::Log;
             }
         });
     });

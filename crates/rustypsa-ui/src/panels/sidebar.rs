@@ -7,53 +7,61 @@ use crate::{
     theme::Palette,
 };
 
+/// Compact horizontal SLD drawing toolbar rendered above the diagram (Release 1.7 layout).
+pub fn draw_canvas_toolbar(app: &mut RustyPsaApp, ui: &mut Ui) {
+    let p = app.theme.palette();
+    let tools = [
+        (ToolMode::Select, "Select"),
+        (ToolMode::AddBus, "Bus"),
+        (ToolMode::AddDcBus, "DC"),
+        (ToolMode::ConnectLine, "Line"),
+        (ToolMode::ConnectTransformer, "Tx"),
+        (ToolMode::ConnectCable, "Cable"),
+        (ToolMode::AddGrid, "Grid"),
+        (ToolMode::AddGen, "Gen"),
+        (ToolMode::AddPv, "PV"),
+        (ToolMode::AddBess, "BESS"),
+        (ToolMode::AddCap, "Cap"),
+        (ToolMode::AddLoad, "Load"),
+        (ToolMode::AddMotor, "Motor"),
+        (ToolMode::AddRelay, "Relay"),
+        (ToolMode::Delete, "Delete"),
+    ];
+    egui::Frame::NONE
+        .fill(p.bg_panel)
+        .inner_margin(egui::Margin::symmetric(8, 4))
+        .stroke(Stroke::new(1.0_f32, p.border))
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for (tool, label) in tools {
+                    let active = app.canvas.tool == tool;
+                    let btn = egui::Button::new(
+                        RichText::new(label).small().color(if active { p.accent_text } else { p.text }),
+                    )
+                    .fill(if active { p.accent } else { p.bg_elevated });
+                    let resp = ui.add(btn);
+                    if resp.clicked() {
+                        app.canvas.set_tool(tool);
+                    }
+                    if resp.drag_started() {
+                        app.canvas.set_tool(tool);
+                        app.canvas.dragging_palette_tool = Some(tool);
+                    }
+                    resp.on_hover_text(tool.hint());
+                }
+                ui.separator();
+                if ui.small_button("Fit").clicked() {
+                    app.request_fit = true;
+                }
+            });
+        });
+}
+
 pub fn draw_sidebar(app: &mut RustyPsaApp, ui: &mut Ui) {
     let p = app.theme.palette();
 
-    ui.label(RichText::new("SLD TOOLS  •  CLICK OR DRAG").size(10.0).strong().color(p.text_muted));
-    ui.add_space(4.0);
-
-    let tools = [
-        ToolMode::Select,
-        ToolMode::AddBus,
-        ToolMode::AddDcBus,
-        ToolMode::ConnectLine,
-        ToolMode::ConnectTransformer,
-        ToolMode::ConnectCable,
-        ToolMode::AddGrid,
-        ToolMode::AddGen,
-        ToolMode::AddPv,
-        ToolMode::AddBess,
-        ToolMode::AddCap,
-        ToolMode::AddLoad,
-        ToolMode::AddMotor,
-        ToolMode::AddRelay,
-        ToolMode::Delete,
-    ];
-
-    egui::Grid::new("tool_grid").num_columns(2).spacing([5.0, 5.0]).show(ui, |ui| {
-        for (i, &tool) in tools.iter().enumerate() {
-            let active = app.canvas.tool == tool;
-            let resp = draw_tool_card(ui, tool, active, p);
-            if resp.clicked() {
-                app.canvas.set_tool(tool);
-            }
-            if resp.drag_started() {
-                app.canvas.set_tool(tool);
-                app.canvas.dragging_palette_tool = Some(tool);
-            }
-            resp.on_hover_text(tool.hint());
-            if i % 2 == 1 {
-                ui.end_row();
-            }
-        }
-    });
-
-    ui.add_space(10.0);
-    ui.separator();
-    ui.add_space(6.0);
-
-    ui.label(RichText::new("PROJECT EXPLORER").size(10.0).strong().color(p.text_muted));
+    ui.label(RichText::new("STUDIES").size(10.0).strong().color(p.text_muted));
     ui.add_space(4.0);
 
     egui::ScrollArea::vertical().show(ui, |ui| {
@@ -142,6 +150,18 @@ pub fn draw_sidebar(app: &mut RustyPsaApp, ui: &mut Ui) {
                             .min_size(Vec2::new(115.0, 18.0));
                             if ui.add(btn).clicked() {
                                 app.active_tab = tab;
+                                match tab {
+                                    ResultTab::LoadFlow | ResultTab::Contingency | ResultTab::TimeSeries => {
+                                        app.canvas.overlay = crate::sld_canvas::OverlayMode::LoadFlow;
+                                    }
+                                    ResultTab::ShortCircuit | ResultTab::Tcc | ResultTab::Grounding => {
+                                        app.canvas.overlay = crate::sld_canvas::OverlayMode::ShortCircuit;
+                                    }
+                                    ResultTab::ArcFlash => {
+                                        app.canvas.overlay = crate::sld_canvas::OverlayMode::ArcFlash;
+                                    }
+                                    _ => {}
+                                }
                             }
                             ui.label(RichText::new(st_txt).size(9.0).strong().color(st_col));
                         });
@@ -259,6 +279,7 @@ pub fn draw_sidebar(app: &mut RustyPsaApp, ui: &mut Ui) {
     });
 }
 
+#[allow(dead_code)]
 fn draw_tool_card(ui: &mut Ui, tool: ToolMode, active: bool, p: Palette) -> egui::Response {
     let size = Vec2::new(98.0, 28.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());

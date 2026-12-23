@@ -1208,6 +1208,7 @@ impl eframe::App for RustyPsaApp {
             .show(ctx, |ui| panels::results::draw_results(self, ui));
 
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(p.bg_canvas)).show(ctx, |ui| {
+            panels::sidebar::draw_canvas_toolbar(self, ui);
             if self.request_fit {
                 self.canvas.fit_to_project(&self.project, ui.available_size());
                 self.request_fit = false;

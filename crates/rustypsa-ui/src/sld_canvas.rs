@@ -699,6 +699,18 @@ impl SldCanvas {
                         VoltageViolation::OverVoltage => palette.warn,
                     })
                     .unwrap_or_else(|| palette.bus_voltage_color(b.nominal_kv)),
+                OverlayMode::ShortCircuit => sc
+                    .and_then(|r| r.buses.iter().find(|x| x.bus_id == b.id))
+                    .map(|x| {
+                        if !x.duty_pass {
+                            palette.danger
+                        } else if x.duty_pct >= 85.0 {
+                            palette.warn
+                        } else {
+                            palette.bus_voltage_color(b.nominal_kv)
+                        }
+                    })
+                    .unwrap_or_else(|| palette.bus_voltage_color(b.nominal_kv)),
                 OverlayMode::ArcFlash => af
                     .and_then(|r| r.buses.iter().find(|x| x.bus_id == b.id))
                     .map(|x| match x.hazard_level {
@@ -725,7 +737,15 @@ impl SldCanvas {
 
             let badge = match self.overlay {
                 OverlayMode::LoadFlow => lf.and_then(|r| r.buses.iter().find(|x| x.bus_id == b.id)).map(|x| format!("{:.3} pu ∠{:+.1}°", x.v_pu, x.angle_deg)),
-                OverlayMode::ShortCircuit => sc.and_then(|r| r.buses.iter().find(|x| x.bus_id == b.id)).map(|x| format!("Ik\"={:.2} kA  SLG={:.2}", x.ik_3ph_ka, x.ik_slg_ka)),
+                OverlayMode::ShortCircuit => sc.and_then(|r| r.buses.iter().find(|x| x.bus_id == b.id)).map(|x| {
+                    if b.system == BusSystem::DC {
+                        "DC (no AC fault)".to_string()
+                    } else if !x.duty_pass {
+                        format!("Ik\"={:.2} kA  FAIL {:.0}%", x.ik_3ph_ka, x.duty_pct)
+                    } else {
+                        format!("Ik\"={:.2} kA  SLG={:.2}", x.ik_3ph_ka, x.ik_slg_ka)
+                    }
+                }),
                 OverlayMode::ArcFlash => af.and_then(|r| r.buses.iter().find(|x| x.bus_id == b.id)).map(|x| format!("{:.1} cal/cm² ({:.0} mm)", x.incident_energy_cal_cm2, x.arc_flash_boundary_mm)),
                 OverlayMode::Topology => Some(format!("{} • {:.0} kV", b.bus_type.short(), b.nominal_kv)),
             };
