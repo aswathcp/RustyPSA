@@ -226,6 +226,48 @@ pub struct RustyPsaApp {
     pub af_review_confirmed: bool,
 }
 
+pub fn parse_github_release_json(json_text: &str) -> Option<(String, Option<String>)> {
+    let val: serde_json::Value = serde_json::from_str(json_text).ok()?;
+    let tag = val.get("tag_name")?.as_str()?.trim().to_string();
+    if tag.is_empty() {
+        return None;
+    }
+    let want_substr = if cfg!(target_os = "windows") && cfg!(target_arch = "aarch64") {
+        "windows-arm64-Setup"
+    } else if cfg!(target_os = "windows") {
+        "windows-x86_64-Setup"
+    } else if cfg!(target_os = "macos") && cfg!(target_arch = "aarch64") {
+        "macos-arm64"
+    } else if cfg!(target_os = "macos") {
+        "macos-x86_64"
+    } else if cfg!(target_arch = "aarch64") {
+        "linux-arm64"
+    } else {
+        "linux-x86_64"
+    };
+    let want_ext = if cfg!(target_os = "windows") {
+        ".exe"
+    } else if cfg!(target_os = "macos") {
+        ".dmg"
+    } else {
+        ".tar.gz"
+    };
+    let asset_url = val
+        .get("assets")
+        .and_then(|a| a.as_array())
+        .and_then(|arr| {
+            arr.iter().find_map(|item| {
+                let name = item.get("name")?.as_str()?;
+                if name.contains(want_substr) && name.ends_with(want_ext) {
+                    item.get("browser_download_url")?.as_str().map(String::from)
+                } else {
+                    None
+                }
+            })
+        });
+    Some((tag, asset_url))
+}
+
 pub fn parse_expected_sha256(sums_text: &str, asset_name: &str) -> Option<String> {
     for line in sums_text.lines() {
         let mut parts = line.split_whitespace();
@@ -257,6 +299,23 @@ mod update_verify_tests {
         assert!(verify_sha256_match(good, &parsed));
         assert!(!verify_sha256_match(altered, &parsed), "Altered installer hash must be refused");
         assert!(parse_expected_sha256(&sums, "other.exe").is_none());
+    }
+
+    #[test]
+    fn updater_parses_github_release_json_properly() {
+        let sample = r#"{
+            "tag_name": "v1.6.0",
+            "assets": [
+                {"name": "RustyPSA-macos-x86_64-v1.6.0.dmg", "browser_download_url": "https://example.com/x64.dmg"},
+                {"name": "RustyPSA-macos-arm64-v1.6.0.dmg", "browser_download_url": "https://example.com/arm64.dmg"},
+                {"name": "RustyPSA-windows-x86_64-Setup-v1.6.0.exe", "browser_download_url": "https://example.com/win.exe"}
+            ]
+        }"#;
+        let (tag, url) = parse_github_release_json(sample).expect("parse release json");
+        assert_eq!(tag, "v1.6.0", "Must parse exact tag_name, not ','!");
+        if cfg!(target_os = "macos") || cfg!(target_os = "windows") {
+            assert!(url.is_some(), "Must pick platform-matching installer asset");
+        }
     }
 }
 
@@ -856,12 +915,7 @@ impl RustyPsaApp {
                 Ok(o) if o.status.success() => {
                     let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
                     let (tag, asset_url) = if s.starts_with('{') {
-                        let t = s.split("\"tag_name\"")
-                            .nth(1)
-                            .and_then(|r| r.split('"').nth(2))
-                            .unwrap_or("")
-                            .to_string();
-                        (t, None)
+                        parse_github_release_json(&s).unwrap_or_else(|| (String::new(), None))
                     } else if let Some((t, a)) = s.split_once('|') {
                         let asset = if a.trim().is_empty() { None } else { Some(a.trim().to_string()) };
                         (t.trim().to_string(), asset)
@@ -901,74 +955,112 @@ impl RustyPsaApp {
             *st = UpdateStatus::Downloading { latest: latest.clone() };
         }
         std::thread::spawn(move || {
-            let dest = std::env::temp_dir().join(format!("RustyPSA-Setup-{latest}.exe"));
-            let mut cmd = std::process::Command::new("powershell");
-            cmd.args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-WindowStyle",
-                "Hidden",
-                "-Command",
-                &format!(
-                    "Invoke-WebRequest -Uri '{asset_url}' -OutFile '{}' -UseBasicParsing -TimeoutSec 120",
-                    dest.display()
-                ),
-            ]);
-            #[cfg(target_os = "windows")]
-            {
-                use std::os::windows::process::CommandExt;
-                cmd.creation_flags(0x0800_0000);
-            }
-            let ok = cmd.status().map(|s| s.success()).unwrap_or(false) && dest.exists();
-            let sha256 = if ok {
-                let mut hc = std::process::Command::new("powershell");
-                hc.args([
+            let asset_name = asset_url.rsplit('/').next().unwrap_or("RustyPSA-Update");
+            let dest = std::env::temp_dir().join(asset_name);
+            let ok = if cfg!(target_os = "windows") {
+                let mut cmd = std::process::Command::new("powershell");
+                cmd.args([
                     "-NoProfile",
                     "-NonInteractive",
                     "-WindowStyle",
                     "Hidden",
                     "-Command",
-                    &format!("(Get-FileHash -Algorithm SHA256 -Path '{}').Hash", dest.display()),
+                    &format!(
+                        "Invoke-WebRequest -Uri '{asset_url}' -OutFile '{}' -UseBasicParsing -TimeoutSec 120",
+                        dest.display()
+                    ),
                 ]);
                 #[cfg(target_os = "windows")]
                 {
                     use std::os::windows::process::CommandExt;
-                    hc.creation_flags(0x0800_0000);
+                    cmd.creation_flags(0x0800_0000);
                 }
-                hc.output()
-                    .ok()
-                    .filter(|o| o.status.success())
-                    .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-                    .unwrap_or_default()
+                cmd.status().map(|s| s.success()).unwrap_or(false) && dest.exists()
+            } else {
+                std::process::Command::new("curl")
+                    .args(["-fsSL", "--max-time", "120", "-o", &dest.to_string_lossy(), &asset_url])
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false)
+                    && dest.exists()
+            };
+
+            let sha256 = if ok {
+                if cfg!(target_os = "windows") {
+                    let mut hc = std::process::Command::new("powershell");
+                    hc.args([
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-WindowStyle",
+                        "Hidden",
+                        "-Command",
+                        &format!("(Get-FileHash -Algorithm SHA256 -Path '{}').Hash", dest.display()),
+                    ]);
+                    #[cfg(target_os = "windows")]
+                    {
+                        use std::os::windows::process::CommandExt;
+                        hc.creation_flags(0x0800_0000);
+                    }
+                    hc.output()
+                        .ok()
+                        .filter(|o| o.status.success())
+                        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                        .unwrap_or_default()
+                } else if cfg!(target_os = "macos") {
+                    std::process::Command::new("shasum")
+                        .args(["-a", "256", &dest.to_string_lossy()])
+                        .output()
+                        .ok()
+                        .filter(|o| o.status.success())
+                        .and_then(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().next().map(String::from))
+                        .unwrap_or_default()
+                } else {
+                    std::process::Command::new("sha256sum")
+                        .arg(&dest)
+                        .output()
+                        .ok()
+                        .filter(|o| o.status.success())
+                        .and_then(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().next().map(String::from))
+                        .unwrap_or_default()
+                }
             } else {
                 String::new()
             };
             // Verify against published SHA256SUMS.txt in the same GitHub release
-            let asset_name = asset_url.rsplit('/').next().unwrap_or("");
             let sums_url = asset_url
                 .rsplit_once('/')
                 .map(|(base, _)| format!("{base}/SHA256SUMS.txt"))
                 .unwrap_or_default();
             let sums_text = if ok && !sums_url.is_empty() {
-                let mut sc = std::process::Command::new("powershell");
-                sc.args([
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-WindowStyle",
-                    "Hidden",
-                    "-Command",
-                    &format!("try {{ (Invoke-WebRequest -Uri '{sums_url}' -UseBasicParsing -TimeoutSec 15).Content }} catch {{ '' }}"),
-                ]);
-                #[cfg(target_os = "windows")]
-                {
-                    use std::os::windows::process::CommandExt;
-                    sc.creation_flags(0x0800_0000);
+                if cfg!(target_os = "windows") {
+                    let mut sc = std::process::Command::new("powershell");
+                    sc.args([
+                        "-NoProfile",
+                        "-NonInteractive",
+                        "-WindowStyle",
+                        "Hidden",
+                        "-Command",
+                        &format!("try {{ (Invoke-WebRequest -Uri '{sums_url}' -UseBasicParsing -TimeoutSec 15).Content }} catch {{ '' }}"),
+                    ]);
+                    #[cfg(target_os = "windows")]
+                    {
+                        use std::os::windows::process::CommandExt;
+                        sc.creation_flags(0x0800_0000);
+                    }
+                    sc.output()
+                        .ok()
+                        .filter(|o| o.status.success())
+                        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+                        .unwrap_or_default()
+                } else {
+                    std::process::Command::new("curl")
+                        .args(["-fsSL", "--max-time", "15", &sums_url])
+                        .output()
+                        .ok()
+                        .filter(|o| o.status.success())
+                        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+                        .unwrap_or_default()
                 }
-                sc.output()
-                    .ok()
-                    .filter(|o| o.status.success())
-                    .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
-                    .unwrap_or_default()
             } else {
                 String::new()
             };
@@ -1552,7 +1644,13 @@ impl eframe::App for RustyPsaApp {
                 self.start_update_download(ctx, latest, aurl);
             }
             if let Some(ip) = install_path {
-                let _ = std::process::Command::new(&ip).spawn();
+                if cfg!(target_os = "macos") {
+                    let _ = std::process::Command::new("open").arg(&ip).spawn();
+                } else if cfg!(target_os = "linux") {
+                    let _ = std::process::Command::new("xdg-open").arg(&ip).spawn();
+                } else {
+                    let _ = std::process::Command::new(&ip).spawn();
+                }
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         }

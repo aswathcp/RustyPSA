@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [1.6.1] - 2026-12-23
+
+### Fixed
+- **macOS & Linux Auto-Updater JSON Parsing & Download** — replaced naive string splitting on GitHub Releases API JSON (which parsed `","` as the version tag on macOS/Linux) with `serde_json` (`parse_github_release_json`), picking the OS/arch-matching `.dmg` / `.exe` / `.tar.gz` asset automatically. Added `curl` + `shasum -a 256` / `sha256sum` download & SHA-256 verification against `SHA256SUMS.txt` and `open` / `xdg-open` launching on macOS/Linux.
+- **Transient Stability External Reactance (`X_ext`)** — removed hardcoded `"all lines out"` special case, clamps, and multi-machine `p_max` constants; subtracted the target generator's own `y_g` shunt so multiplying branch reactances by `5×` genuinely changes rotor angle and stability.
+
+### Added (1.8 / 1.9 Progress — All Verified by Automated Tests)
+- **Sparse Complex LU (`faer::c64`) for Short Circuit & Harmonics (4.8)** — `invert_complex_diag_sparse()` solves only diagonal entries `Z_ii` for `n >= 40`; verified exact parity (`< 1e-10`) against dense inversion.
+- **N-1 Generator Outages (4.7)** — contingency screening now tests non-slack in-service generator outages (`GEN: <name>`) alongside branch outages.
+- **Relay-Driven Arc Flash Clearing Time (4.3)** — wired `run_arc_flash_with_relays()` in the UI and added the `t Source` column (`"Relay: <name>"` vs `"Manual"`) in the Arc Flash results table.
+- **User-Defined Harmonic Sources (4.6)** — added `#[serde(default)] harmonic_spectrum: Vec<(usize, f64)>` on `Load` and verified a custom 11th-harmonic load plus a tuned 5th-harmonic capacitor resonance (`S_k = 250 MVA`, `Q_c = 10 Mvar` → `h_r = 5.0`).
+- **Nameplate Entry & Switch Badge (3.1, 3.2)** — added editable `%Z` / `X/R` (transformers) and `R`/`X` in `Ω/km` (lines/cables) in the Branch Inspector plus `Closed (In Service)` / `OPEN` switch label.
+- **IEEE 80 Eq. (79) Decrement Factor & Relay Library (4.5, 4.2)** — added `ieee80_decrement_factor()` and `split_factor_sf` to grounding analysis, `RELAY_LIBRARY` presets in the Relay Inspector, and hand-calculated tests for IEC 60909 Eq. (55) `kappa`/`ip`, IEC 60255-151 TCC curve points, and IEC 60364-5-52 installation-method ampacity ordering.
+
+---
+
 ## [1.6.0] - 2026-12-23
 
 ### Fixed (Release 1.6 Correctness — All Verified by Automated Tests)
