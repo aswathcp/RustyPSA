@@ -975,3 +975,39 @@ fn iec_60909_minimum_case_and_llg_fault_impedance() {
         "LLG with large Zf=1.0 ohm ({llg_zf:.3} kA) must approach LL ({ll_min:.3} kA) and be below bolted ({llg_bolted:.3} kA)"
     );
 }
+
+#[test]
+fn dc_network_load_flow_matches_hand_calculations() {
+    use rustypsa_core::{Branch, BusSystem, BusType, Load, LoadModel, Project};
+
+    let build = |model: LoadModel, p_mw: f64| {
+        let mut p = Project::new("DC 2-bus", "3.5 DC load flow");
+        p.settings.base_mva = 1.0;
+        let b1 = p.add_bus("DC-Src", 1.0, BusType::Slack, 0.0, 0.0);
+        let b2 = p.add_bus("DC-Load", 1.0, BusType::PQ, 0.0, 0.0);
+        for b in &mut p.buses {
+            b.system = BusSystem::DC;
+        }
+        let br_id = p.alloc_id();
+        p.branches.push(Branch::line(br_id, "DC-CBL", b1, b2, 0.1, 0.0, 0.0, 1.0, 0.1));
+        let lid = p.alloc_id();
+        let mut l = Load::new(lid, "DC-L1", b2, p_mw, 0.0);
+        l.load_model = model;
+        p.loads.push(l);
+        p
+    };
+
+    // Constant-P: V^2 - V + 0.009 = 0 -> V = (1 + sqrt(0.964))/2 = 0.990917 pu
+    let res_p = rustypsa_solver::run_dc_load_flow(&build(LoadModel::ConstantPower, 0.09)).expect("DC P");
+    assert!(res_p.converged);
+    let exp_v_p = (1.0 + 0.964_f64.sqrt()) / 2.0;
+    assert!((res_p.buses[1].v_pu - exp_v_p).abs() < 1e-6, "DC P V={}", res_p.buses[1].v_pu);
+    let exp_i_a = ((1.0 - exp_v_p) / 0.1) * 1000.0;
+    assert!((res_p.branches[0].i_a - exp_i_a).abs() < 1e-2);
+
+    // Constant-Z: V = (1/0.1) / (1/0.1 + 0.1) = 10 / 10.1 = 0.990099 pu
+    let res_z = rustypsa_solver::run_dc_load_flow(&build(LoadModel::ConstantImpedance, 0.1)).expect("DC Z");
+    assert!(res_z.converged);
+    let exp_v_z = 10.0 / 10.1;
+    assert!((res_z.buses[1].v_pu - exp_v_z).abs() < 1e-6, "DC Z V={}", res_z.buses[1].v_pu);
+}
