@@ -147,16 +147,17 @@ impl SldCanvas {
         let mut min_y = f32::MAX;
         let mut max_y = f32::MIN;
         for b in &project.buses {
-            min_x = min_x.min(b.x - 100.0);
-            max_x = max_x.max(b.x + 100.0);
-            min_y = min_y.min(b.y - 100.0);
-            max_y = max_y.max(b.y + 100.0);
+            // Account for left/right bus badges/labels and generator/grid icons above top buses
+            min_x = min_x.min(b.x - 190.0);
+            max_x = max_x.max(b.x + 190.0);
+            min_y = min_y.min(b.y - 145.0);
+            max_y = max_y.max(b.y + 120.0);
         }
-        let bw = (max_x - min_x).max(160.0);
-        let bh = (max_y - min_y).max(160.0);
-        let zx = (canvas_size.x * 0.80) / bw;
-        let zy = (canvas_size.y * 0.72) / bh;
-        self.zoom = zx.min(zy).clamp(0.35, 2.2);
+        let bw = (max_x - min_x).max(200.0);
+        let bh = (max_y - min_y).max(200.0);
+        let zx = (canvas_size.x * 0.88) / bw;
+        let zy = (canvas_size.y * 0.84) / bh;
+        self.zoom = zx.min(zy).clamp(0.20, 2.0);
         let cx = (min_x + max_x) * 0.5;
         let cy = (min_y + max_y) * 0.5;
         self.pan = Vec2::new(-cx * self.zoom, -cy * self.zoom);

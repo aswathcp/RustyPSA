@@ -134,7 +134,7 @@ pub fn preset_ieee_9_bus() -> Project {
 pub fn preset_industrial_plant() -> Project {
     let mut p = Project::new(
         "Industrial Plant (132/11/0.4 kV)",
-        "IEC-oriented refinery/manufacturing plant with Utility Grid, Transformers, MV/LV Switchgear, Cables, and Large Induction Motors.",
+        "IEC-oriented refinery/manufacturing plant with Utility Grid, Transformers, MV/LV Switchgear, Cables, Motors, and a 480 V DC UPS bus. Note: LV MCC-1/MCC-2 intentionally trigger breaker-duty warnings on 35 kA breakers to demonstrate violation detection.",
     );
     p.settings.frequency_hz = 50.0;
     p.settings.base_mva = 100.0;

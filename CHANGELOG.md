@@ -6,6 +6,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [1.6.0] - 2026-12-23
+
+### Fixed (Release 1.6 Correctness — All Verified by Automated Tests)
+- **IEC 60909 Utility Source `c`-Factor (1.1)** — applied `bus_c_factor()` consistently to utility feeder impedance (`z_Q = c * S_base / S_k''`); `1,000 MVA` at `132 kV` now gives **`4.374 kA`** (was `4.811 kA`).
+- **DC Bus Isolation (1.2)** — excluded branches touching `BusSystem::DC` from AC load flow branch-flow/loss calculation and AC sequence matrices; demo plant AC losses drop from `1.83 MW` to **`< 0.2 MW`** (~`0.055 MW`), no rectifier shows `2663%` loading, and DC buses report `0.0 kA` AC fault current.
+- **Arc Flash Bolted Fault Current (1.3)** — added `build_bolted_y1` / `compute_bolted_3ph_faults` (nominal `1.0 pu`, no IEC `c`, `K_T`, or `K_G`) for IEEE 1584-2018; verified against a hand-calculated 2-bus `11 kV` case (`52.486 kA` source bus).
+- **Unearthed Zero-Sequence Islands (1.4)** — added `1e-8 S pu` grounding conductance to every diagonal entry of `Y0` so floating connected islands never return `"Singular matrix"`; verified with GTG-1 off and with all transformers `Dd0`.
+- **Relay Coordination Instantaneous & CT Ratio (1.5)** — passed actual `inst_pickup_a` values and referred downstream fault current across transformers (`I_up = I_dn * kv_dn / kv_up`); verified two relays both tripping in `20 ms` across `11/0.4 kV` report **`MISCOORD`**.
+- **Unbalanced 3-Phase Load Flow Parity (1.6)** — fixed 3× per-phase per-unit power scaling bug, removed hidden `[1.06, 0.98, 0.96]` load asymmetry from default call, and used symmetrical-component-exact `z_m = (z_0 - z_1) / 3`, `z_s = z_1 + z_m`; IEEE 5/9/14-bus converge and match balanced LF within **`< 0.001 pu`**.
+- **OpenDSS Round Trip (1.7)** — exported transformer `tap`, generator `kVA` and `vpu`, bus shunt capacitors, and motors; imported `tap` and `New Capacitor.`; promoted existing PQ buses to `BusType::PV` when adding `New Generator.`; IEEE 14-bus round-trips cleanly.
+- **Sidebar Badges & Default Reports (1.8, 1.9)** — Load Flow badge fails on voltage violations or overloads; TCC/AF/Time Series report `PASS`/`WARN`/`FAIL`/`OUT`/`N/R`; Stability & OPF gated behind `show_experimental_studies` and labelled unchecked on screen.
+- **Updater SHA-256 Verification (1.10)** — CI now publishes `SHA256SUMS.txt` alongside release assets; updater downloads and compares SHA-256 hashes and deletes/refuses missing or altered installers (unit-tested).
+
+### Improved (Release 1.7 Editing & UI Layout)
+- **One-Step Drag Undo & Zero Per-Frame JSON (2.1, 2.3)** — replaced per-frame `serde_json::to_string` diffing with `inspector_undo_pending` so dragging a value produces one undo step.
+- **Align Guard (2.2)** — `align_buses_horizontal` / `align_buses_vertical` no longer flatten every bus in the diagram onto one line.
+- **Single Study List, Toolbar Above Diagram, Study-Synced Red SC Overlay (2.4–2.9)** — moved drawing tools into a compact horizontal bar above the SLD canvas, removed the duplicate 22-tab strip, auto-synced canvas overlay with the selected study, highlighted failed SC breaker-duty buses in red with `FAIL <duty>%`, added a clickable **Violations** summary strip, and expanded `fit_to_project` margins so top bus icons/labels aren't cut off.
+- **Demo Plant Note (2.10)** — documented that LV MCC-1/MCC-2 intentionally trigger 35 kA breaker-duty violations to demonstrate violation detection.
+
+---
+
 ## [1.5.2] - 2026-12-23
 
 ### Fixed & Added

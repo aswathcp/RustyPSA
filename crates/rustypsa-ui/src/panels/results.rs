@@ -30,6 +30,59 @@ pub fn draw_results(app: &mut RustyPsaApp, ui: &mut Ui) {
     });
     ui.separator();
 
+    // 2.6 Clickable Violations summary bar — failures first, click to locate on SLD
+    let mut click_sel = None;
+    let mut viols: Vec<(String, crate::sld_canvas::Selection)> = Vec::new();
+    if let Some(lf) = &app.lf_result {
+        for b in &lf.buses {
+            if !matches!(b.violation, VoltageViolation::Normal) {
+                viols.push((format!("LF V: {} ({:.3} pu)", b.bus_name, b.v_pu), crate::sld_canvas::Selection::Bus(b.bus_id)));
+            }
+        }
+        for br in &lf.branches {
+            if br.overloaded {
+                viols.push((format!("LF Overload: {} ({:.0}%)", br.branch_name, br.loading_pct), crate::sld_canvas::Selection::Branch(br.branch_id)));
+            }
+        }
+    }
+    if let Some(sc) = &app.sc_result {
+        for b in &sc.buses {
+            if !b.duty_pass {
+                viols.push((format!("SC Duty: {} ({:.1}/{:.0} kA = {:.0}%)", b.bus_name, b.ik_3ph_ka, b.breaker_rating_ka, b.duty_pct), crate::sld_canvas::Selection::Bus(b.bus_id)));
+            }
+        }
+    }
+    if let Some(tcc) = &app.tcc_result {
+        for c in &tcc.cti_checks {
+            if c.status == "MISCOORD" {
+                viols.push((format!("TCC Miscoord: {} / {} ({:.0} ms)", c.downstream, c.upstream, c.cti_ms), crate::sld_canvas::Selection::None));
+            }
+        }
+    }
+    if !viols.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(format!("VIOLATIONS ({}):", viols.len())).small().strong().color(p.danger));
+            for (lbl, sel) in viols.iter().take(6) {
+                if ui.add(egui::Button::new(RichText::new(lbl).small().color(p.danger)).fill(p.bg_elevated)).clicked() && *sel != crate::sld_canvas::Selection::None {
+                    click_sel = Some(*sel);
+                }
+            }
+            if viols.len() > 6 {
+                ui.label(RichText::new(format!("+{} more", viols.len() - 6)).small().color(p.text_muted));
+            }
+        });
+        ui.separator();
+    }
+    if let Some(sel) = click_sel {
+        app.selection = sel;
+    }
+
+    // 1.9 Label unchecked / placeholder studies clearly on screen
+    if matches!(app.active_tab, ResultTab::Stability | ResultTab::Opf | ResultTab::Eigenvalue | ResultTab::GridCode | ResultTab::Planning | ResultTab::Advanced | ResultTab::V1Extras) {
+        ui.label(RichText::new("⚠ UNCHECKED / SCREENING STUDY — Excluded from default reports; do not use for final engineering decisions.").small().strong().color(p.warn));
+        ui.add_space(4.0);
+    }
+
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match app.active_tab {
         ResultTab::LoadFlow => {
             if let Some(lf) = &app.lf_result {
