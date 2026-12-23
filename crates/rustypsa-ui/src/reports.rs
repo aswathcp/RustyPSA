@@ -416,12 +416,12 @@ pub fn export_pdf(path: &Path, b: &ReportBundle<'_>) -> Result<(), String> {
     }
 
     if let Some(stab) = b.stab {
-        push_hdr(&mut detail_lines, "10. TRANSIENT STABILITY (RK4 SWING EQ.)");
+        push_hdr(&mut detail_lines, "10. TRANSIENT STABILITY (RK4 SWING EQ.) [UNCHECKED / SCREENING]");
         detail_lines.push((format!("Result: {}  |  Max Rotor Angle: {:.1} deg  |  Clearing: {:.3} s  |  Est. CCT: {:.3} s", if stab.stable { "STABLE" } else { "UNSTABLE" }, stab.max_angle_deg, stab.fault_clearing_time_s, stab.critical_clearing_est_s), false));
     }
 
     if let Some(opf) = b.opf {
-        push_hdr(&mut detail_lines, "11. OPTIMAL POWER FLOW (ECONOMIC DISPATCH)");
+        push_hdr(&mut detail_lines, "11. OPTIMAL POWER FLOW (ECONOMIC DISPATCH) [UNCHECKED / SCREENING]");
         detail_lines.push((format!("Base Loss: {:.3} MW  |  Optimal Loss: {:.3} MW  |  Delta: {:.1}%  |  Est. Cost: ${:.2}/hr", opf.base_loss_mw, opf.optimal_loss_mw, opf.savings_pct, opf.total_cost_per_hr), false));
     }
 

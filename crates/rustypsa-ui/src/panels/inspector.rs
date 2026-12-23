@@ -1,7 +1,7 @@
 use egui::{RichText, Ui};
 use rustypsa_core::{
     BranchKind, BusSystem, BusType, ConductorMaterial, ElectrodeConfig, InstallMethod,
-    InsulationType, RelayCurve,
+    InsulationType, LoadModel, RelayCurve,
 };
 
 use crate::{app::RustyPsaApp, sld_canvas::Selection};
@@ -44,40 +44,45 @@ pub fn draw_inspector(app: &mut RustyPsaApp, ui: &mut Ui) -> bool {
             });
             ui.add_space(8.0);
             ui.separator();
-            ui.label(RichText::new("Grounding Grid (IEEE 80)").strong().color(p.accent_alt));
-            let g = &mut app.project.settings.grounding;
-            egui::Grid::new("gnd_grid").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
-                ui.label("Soil ρ (Ω·m)");
-                changed |= ui.add(egui::DragValue::new(&mut g.soil_resistivity_ohm_m).range(10.0..=2000.0)).changed();
-                ui.end_row();
-                ui.label("Surface ρs");
-                changed |= ui.add(egui::DragValue::new(&mut g.surface_layer_ohm_m).range(100.0..=10000.0)).changed();
-                ui.end_row();
-                ui.label("Grid L×W (m)");
-                ui.horizontal(|ui| {
-                    changed |= ui.add(egui::DragValue::new(&mut g.grid_length_m).range(5.0..=300.0)).changed();
-                    changed |= ui.add(egui::DragValue::new(&mut g.grid_width_m).range(5.0..=300.0)).changed();
+            egui::CollapsingHeader::new(RichText::new("Grounding Grid (IEEE 80)").strong().color(p.accent_alt))
+                .default_open(false)
+                .show(ui, |ui| {
+                    let g = &mut app.project.settings.grounding;
+                    egui::Grid::new("gnd_grid").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
+                        ui.label("Soil ρ (Ω·m)");
+                        changed |= ui.add(egui::DragValue::new(&mut g.soil_resistivity_ohm_m).range(10.0..=2000.0)).changed();
+                        ui.end_row();
+                        ui.label("Surface ρs");
+                        changed |= ui.add(egui::DragValue::new(&mut g.surface_layer_ohm_m).range(100.0..=10000.0)).changed();
+                        ui.end_row();
+                        ui.label("Grid L×W (m)");
+                        ui.horizontal(|ui| {
+                            changed |= ui.add(egui::DragValue::new(&mut g.grid_length_m).range(5.0..=300.0)).changed();
+                            changed |= ui.add(egui::DragValue::new(&mut g.grid_width_m).range(5.0..=300.0)).changed();
+                        });
+                        ui.end_row();
+                        ui.label("Fault Dur (s)");
+                        changed |= ui.add(egui::DragValue::new(&mut g.fault_duration_s).range(0.05..=2.0).speed(0.02)).changed();
+                        ui.end_row();
+                        ui.label("Split Factor Sf");
+                        changed |= ui.add(egui::DragValue::new(&mut g.split_factor_sf).range(0.1..=1.0).speed(0.02)).changed();
+                        ui.end_row();
+                    });
                 });
-                ui.end_row();
-                ui.label("Fault Dur (s)");
-                changed |= ui.add(egui::DragValue::new(&mut g.fault_duration_s).range(0.05..=2.0).speed(0.02)).changed();
-                ui.end_row();
-                ui.label("Split Factor Sf");
-                changed |= ui.add(egui::DragValue::new(&mut g.split_factor_sf).range(0.1..=1.0).speed(0.02)).changed();
-                ui.end_row();
-            });
-            ui.add_space(8.0);
-            ui.separator();
-            ui.label(RichText::new("Stability (RK4 Swing)").strong().color(p.ok));
-            let st = &mut app.project.settings.stability;
-            egui::Grid::new("stab_grid").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
-                ui.label("Clear Time (s)");
-                changed |= ui.add(egui::DragValue::new(&mut st.fault_clearing_time_s).range(0.04..=0.8).speed(0.01)).changed();
-                ui.end_row();
-                ui.label("Inertia H (s)");
-                changed |= ui.add(egui::DragValue::new(&mut st.inertia_h_s).range(1.0..=12.0).speed(0.1)).changed();
-                ui.end_row();
-            });
+            ui.add_space(4.0);
+            egui::CollapsingHeader::new(RichText::new("Stability (RK4 Swing)").strong().color(p.ok))
+                .default_open(false)
+                .show(ui, |ui| {
+                    let st = &mut app.project.settings.stability;
+                    egui::Grid::new("stab_grid").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
+                        ui.label("Clear Time (s)");
+                        changed |= ui.add(egui::DragValue::new(&mut st.fault_clearing_time_s).range(0.04..=0.8).speed(0.01)).changed();
+                        ui.end_row();
+                        ui.label("Inertia H (s)");
+                        changed |= ui.add(egui::DragValue::new(&mut st.inertia_h_s).range(1.0..=12.0).speed(0.1)).changed();
+                        ui.end_row();
+                    });
+                });
         }
 
         Selection::Bus(id) => {
@@ -349,6 +354,18 @@ pub fn draw_inspector(app: &mut RustyPsaApp, ui: &mut Ui) -> bool {
                     ui.end_row();
                     ui.label("Q (Mvar)");
                     changed |= ui.add(egui::DragValue::new(&mut l.q_mvar).range(-500.0..=500.0).speed(0.2)).changed();
+                    ui.end_row();
+                    ui.label("ZIP Model");
+                    let cur_model = match l.load_model {
+                        LoadModel::ConstantPower => "Constant P",
+                        LoadModel::ConstantCurrent => "Constant I",
+                        LoadModel::ConstantImpedance => "Constant Z",
+                    };
+                    egui::ComboBox::from_id_salt("load_zip_cb").selected_text(cur_model).show_ui(ui, |ui| {
+                        changed |= ui.selectable_value(&mut l.load_model, LoadModel::ConstantPower, "Constant P").changed();
+                        changed |= ui.selectable_value(&mut l.load_model, LoadModel::ConstantCurrent, "Constant I").changed();
+                        changed |= ui.selectable_value(&mut l.load_model, LoadModel::ConstantImpedance, "Constant Z").changed();
+                    });
                     ui.end_row();
                 });
                 ui.add_space(8.0);
