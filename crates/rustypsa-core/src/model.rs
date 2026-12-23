@@ -547,6 +547,28 @@ impl Branch {
             cable,
         }
     }
+
+    /// Convert transformer nameplate `%Z` and `X/R` on `self.rating_mva` to system `base_mva` per-unit.
+    pub fn set_from_nameplate_pct_z(&mut self, z_pct: f64, x_over_r: f64, base_mva: f64) {
+        let z_pu = (z_pct.max(0.01) / 100.0) * (base_mva.max(0.1) / self.rating_mva.max(0.1));
+        let xr = x_over_r.max(0.1);
+        self.r_pu = z_pu / (1.0 + xr * xr).sqrt();
+        self.x_pu = self.r_pu * xr;
+    }
+
+    /// Compute transformer nameplate `%Z` on `self.rating_mva` from system `base_mva` per-unit.
+    pub fn nameplate_pct_z(&self, base_mva: f64) -> f64 {
+        let z_pu = (self.r_pu * self.r_pu + self.x_pu * self.x_pu).sqrt();
+        z_pu * (self.rating_mva.max(0.1) / base_mva.max(0.1)) * 100.0
+    }
+
+    /// Convert physical line/cable `r_ohm_km`, `x_ohm_km` and `self.length_km` to per-unit on `nominal_kv` & `base_mva`.
+    pub fn set_from_ohm_per_km(&mut self, r_ohm_km: f64, x_ohm_km: f64, nominal_kv: f64, base_mva: f64) {
+        let z_base = (nominal_kv.max(0.05) * nominal_kv.max(0.05)) / base_mva.max(0.1);
+        let len = self.length_km.max(0.001);
+        self.r_pu = (r_ohm_km.max(0.0) * len) / z_base;
+        self.x_pu = (x_ohm_km.max(1e-5) * len) / z_base;
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

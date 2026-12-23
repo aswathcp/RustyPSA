@@ -147,13 +147,24 @@ pub fn draw_inspector(app: &mut RustyPsaApp, ui: &mut Ui) -> bool {
         }
 
         Selection::Branch(id) => {
+            let base_mva = app.project.settings.base_mva;
+            let from_kv = app.project.branches.iter().find(|x| x.id == id)
+                .and_then(|br| app.project.find_bus(br.from_bus))
+                .map(|b| b.nominal_kv)
+                .unwrap_or(11.0);
             if let Some(br) = app.project.branches.iter_mut().find(|x| x.id == id) {
                 ui.label(RichText::new(format!("{} Properties", br.kind.label())).strong().color(p.accent));
                 ui.horizontal(|ui| {
                     ui.label("Name:");
                     changed |= ui.text_edit_singleline(&mut br.name).changed();
                 });
-                changed |= ui.checkbox(&mut br.in_service, "In Service").changed();
+                ui.horizontal(|ui| {
+                    let is_closed = br.in_service;
+                    changed |= ui.checkbox(&mut br.in_service, if is_closed { "Closed (In Service)" } else { "OPEN (Out of Service)" }).changed();
+                    if !br.in_service {
+                        ui.label(RichText::new("OPEN").small().strong().color(p.danger));
+                    }
+                });
                 egui::Grid::new("br_grid").num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
                     ui.label("From Bus");
                     let fnm = bus_choices.iter().find(|(i, _)| *i == br.from_bus).map(|(_, n)| n.as_str()).unwrap_or("?");
@@ -195,6 +206,18 @@ pub fn draw_inspector(app: &mut RustyPsaApp, ui: &mut Ui) -> bool {
                     changed |= ui.add(egui::DragValue::new(&mut br.rating_mva).range(0.1..=2000.0)).changed();
                     ui.end_row();
                     if br.kind == BranchKind::Transformer {
+                        let mut z_pct = br.nameplate_pct_z(base_mva);
+                        let mut xr = if br.r_pu > 1e-6 { br.x_pu / br.r_pu } else { 15.0 };
+                        ui.label("Nameplate %Z");
+                        let z_chg = ui.add(egui::DragValue::new(&mut z_pct).range(0.5..=30.0).speed(0.1).suffix(" %")).changed();
+                        ui.end_row();
+                        ui.label("X/R Ratio");
+                        let xr_chg = ui.add(egui::DragValue::new(&mut xr).range(0.5..=60.0).speed(0.2)).changed();
+                        ui.end_row();
+                        if z_chg || xr_chg {
+                            br.set_from_nameplate_pct_z(z_pct, xr, base_mva);
+                            changed = true;
+                        }
                         ui.label("Tap Ratio");
                         changed |= ui.add(egui::DragValue::new(&mut br.tap_ratio).range(0.8..=1.2).speed(0.005)).changed();
                         ui.end_row();
@@ -205,9 +228,23 @@ pub fn draw_inspector(app: &mut RustyPsaApp, ui: &mut Ui) -> bool {
                         changed |= ui.text_edit_singleline(&mut br.vector_group).changed();
                         ui.end_row();
                     } else {
+                        let z_base = (from_kv.max(0.05) * from_kv.max(0.05)) / base_mva.max(0.1);
+                        let len = br.length_km.max(0.001);
+                        let mut r_km = (br.r_pu * z_base) / len;
+                        let mut x_km = (br.x_pu * z_base) / len;
                         ui.label("Length (km)");
                         changed |= ui.add(egui::DragValue::new(&mut br.length_km).range(0.0..=500.0).speed(0.05)).changed();
                         ui.end_row();
+                        ui.label("R (Ω/km)");
+                        let r_chg = ui.add(egui::DragValue::new(&mut r_km).range(0.0..=10.0).speed(0.005)).changed();
+                        ui.end_row();
+                        ui.label("X (Ω/km)");
+                        let x_chg = ui.add(egui::DragValue::new(&mut x_km).range(0.0001..=10.0).speed(0.005)).changed();
+                        ui.end_row();
+                        if r_chg || x_chg {
+                            br.set_from_ohm_per_km(r_km, x_km, from_kv, base_mva);
+                            changed = true;
+                        }
                     }
                 });
 

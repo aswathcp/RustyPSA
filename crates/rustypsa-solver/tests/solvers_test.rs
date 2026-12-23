@@ -701,4 +701,17 @@ fn release_1_8_and_1_9_features() {
         v5_cap > v5_no_cap * 3.0,
         "Tuned 5th-harmonic capacitor resonance (S_k=250, Q_c=10 => h_r=5) must amplify V5 sharply: cap={v5_cap:.2}% vs no_cap={v5_no_cap:.2}% (v11_no_cap={v11_no_cap:.2}%)"
     );
+
+    // 3.1 Hand-calculated nameplate %Z / X/R and ohm/km conversions on Branch
+    let mut tx = rustypsa_core::Branch::transformer(1, "TX-2MVA", 1, 2, 0.0, 0.1, 2.0, 1.0);
+    // 2 MVA, Z = 6%, X/R = 7.0 on 100 MVA base => Z_pu = 0.06 * (100/2) = 3.0 pu
+    tx.set_from_nameplate_pct_z(6.0, 7.0, 100.0);
+    assert!((tx.nameplate_pct_z(100.0) - 6.0).abs() < 1e-6);
+    assert!(((tx.x_pu / tx.r_pu) - 7.0).abs() < 1e-6);
+    let mut line = rustypsa_core::Branch::line(2, "L-2km", 1, 2, 0.0, 0.1, 0.0, 50.0, 2.0);
+    // 0.4 kV, 100 MVA base => Z_base = 0.16 / 100 = 0.0016 ohm
+    // r = 0.08 ohm/km * 2 km / 0.0016 = 100.0 pu
+    line.set_from_ohm_per_km(0.08, 0.04, 0.4, 100.0);
+    assert!((line.r_pu - 100.0).abs() < 1e-6, "Expected 100.0 pu, got {}", line.r_pu);
+    assert!((line.x_pu - 50.0).abs() < 1e-6, "Expected 50.0 pu, got {}", line.x_pu);
 }
