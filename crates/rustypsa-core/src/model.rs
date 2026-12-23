@@ -461,6 +461,12 @@ pub struct Branch {
     pub phase_shift_deg: f64,
     #[serde(default = "default_vector_group")]
     pub vector_group: String,
+    /// Neutral earthing resistance (Ω) on the grounded winding (0 = solidly grounded).
+    #[serde(default)]
+    pub neutral_r_ohm: f64,
+    /// Neutral earthing reactance (Ω) on the grounded winding (0 = solidly grounded).
+    #[serde(default)]
+    pub neutral_x_ohm: f64,
     pub in_service: bool,
     pub cable: CableSpec,
 }
@@ -498,6 +504,8 @@ impl Branch {
             tap_ratio: 1.0,
             phase_shift_deg: 0.0,
             vector_group: String::new(),
+            neutral_r_ohm: 0.0,
+            neutral_x_ohm: 0.0,
             in_service: true,
             cable: CableSpec::default(),
         }
@@ -530,6 +538,8 @@ impl Branch {
             tap_ratio,
             phase_shift_deg: 0.0,
             vector_group: "Dyn11".to_string(),
+            neutral_r_ohm: 0.0,
+            neutral_x_ohm: 0.0,
             in_service: true,
             cable: CableSpec::default(),
         }
@@ -564,6 +574,8 @@ impl Branch {
             tap_ratio: 1.0,
             phase_shift_deg: 0.0,
             vector_group: String::new(),
+            neutral_r_ohm: 0.0,
+            neutral_x_ohm: 0.0,
             in_service: true,
             cable,
         }
@@ -594,6 +606,8 @@ impl Branch {
             tap_ratio: 1.0,
             phase_shift_deg: 0.0,
             vector_group: String::new(),
+            neutral_r_ohm: 0.0,
+            neutral_x_ohm: 0.0,
             in_service: closed,
             cable: CableSpec::default(),
         }

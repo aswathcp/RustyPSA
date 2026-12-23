@@ -239,6 +239,12 @@ pub fn draw_inspector(app: &mut RustyPsaApp, ui: &mut Ui) -> bool {
                         ui.label("Vector Group");
                         changed |= ui.text_edit_singleline(&mut br.vector_group).changed();
                         ui.end_row();
+                        ui.label("Neutral R (Ω)");
+                        changed |= ui.add(egui::DragValue::new(&mut br.neutral_r_ohm).range(0.0..=500.0).speed(0.5)).changed();
+                        ui.end_row();
+                        ui.label("Neutral X (Ω)");
+                        changed |= ui.add(egui::DragValue::new(&mut br.neutral_x_ohm).range(0.0..=500.0).speed(0.5)).changed();
+                        ui.end_row();
                     } else {
                         let z_base = (from_kv.max(0.05) * from_kv.max(0.05)) / base_mva.max(0.1);
                         let len = br.length_km.max(0.001);

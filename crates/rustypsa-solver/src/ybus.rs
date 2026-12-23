@@ -164,7 +164,8 @@ fn build_sequence_ybus_inner(
             continue;
         }
         let y_s = Complex64::new(1.0, 0.0) / z;
-        // Model transformer vector-group zero-sequence connections (IEC 60909 / symmetric components)
+        // Model transformer vector-group zero-sequence connections & neutral earthing impedance
+        // (IEC 60909 / symmetrical components: 3*Zn enters the zero-sequence path).
         if matches!(seq, Sequence::Zero) && br.kind == rustypsa_core::BranchKind::Transformer {
             let vg = br.vector_group.to_uppercase();
             let hv_grounded = vg.starts_with("YN");
@@ -173,22 +174,33 @@ fn build_sequence_ybus_inner(
             let has_delta_hv = vg.starts_with('D');
             let has_delta_lv = vg.contains('D') && !vg.starts_with('D');
 
+            // Convert neutral earthing impedance Zn (Ω) on the grounded winding to pu
+            let zn_ohm = Complex64::new(br.neutral_r_ohm.max(0.0), br.neutral_x_ohm.max(0.0));
+            let grounded_kv = if hv_grounded && !lv_grounded {
+                project.buses[i].nominal_kv
+            } else {
+                project.buses[j].nominal_kv
+            };
+            let z_base_n = (grounded_kv.max(0.05) * grounded_kv.max(0.05)) / base_mva;
+            let z_total0 = z + zn_ohm * (3.0 / z_base_n);
+            let y_s0 = Complex64::new(1.0, 0.0) / z_total0;
+
             if hv_grounded && lv_grounded {
                 // YNyn: zero-sequence passes directly between i and j
-                y[i * n + i] += y_s;
-                y[j * n + j] += y_s;
-                y[i * n + j] -= y_s;
-                y[j * n + i] -= y_s;
+                y[i * n + i] += y_s0;
+                y[j * n + j] += y_s0;
+                y[i * n + j] -= y_s0;
+                y[j * n + i] -= y_s0;
             } else if hv_grounded && has_delta_lv {
                 // YNd: shunt to ground on HV side only (blocked to LV)
-                y[i * n + i] += y_s;
+                y[i * n + i] += y_s0;
             } else if has_delta_hv && lv_grounded {
                 // Dyn: shunt to ground on LV side only (blocked to HV)
-                y[j * n + j] += y_s;
+                y[j * n + j] += y_s0;
             } else if hv_grounded {
-                y[i * n + i] += y_s;
+                y[i * n + i] += y_s0;
             } else if lv_grounded {
-                y[j * n + j] += y_s;
+                y[j * n + j] += y_s0;
             }
             // Yy / Dd: completely open in zero sequence
         } else {

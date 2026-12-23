@@ -897,3 +897,35 @@ fn switching_devices_isolate_bus_sections_and_roundtrip() {
     assert_eq!(rt.branches[0].kind, BranchKind::BusCoupler);
     assert!(!rt.branches[0].in_service);
 }
+
+#[test]
+fn transformer_ner_limits_slg_fault_current() {
+    use rustypsa_core::{Branch, BusType, Generator, Project, Standard};
+
+    let mut p = Project::new("NER Test", "3.4 neutral earthing resistor");
+    p.settings.standard = Standard::IEC;
+    p.settings.base_mva = 100.0;
+    let b_hv = p.add_bus("HV 132kV", 132.0, BusType::Slack, 0.0, 0.0);
+    let b_lv = p.add_bus("LV 11kV", 11.0, BusType::PQ, 0.0, 0.0);
+    let gid = p.alloc_id();
+    p.generators.push(Generator::utility_grid(gid, "Grid", b_hv, 10000.0, 0.1, 1.0));
+    let tid = p.alloc_id();
+    let mut tx = Branch::transformer(tid, "T1 Dyn11", b_hv, b_lv, 0.0, 0.05, 100.0, 1.0);
+    tx.vector_group = "Dyn11".to_string();
+    p.branches.push(tx);
+
+    let sc_solid = run_short_circuit(&p).expect("solidly grounded SC");
+    let lv_solid = sc_solid.buses.iter().find(|b| b.bus_id == b_lv).unwrap();
+    assert!(lv_solid.ik_slg_ka > 20.0, "Solidly grounded SLG should be >20 kA, got {:.2} kA", lv_solid.ik_slg_ka);
+
+    // Add 10 ohm Neutral Earthing Resistor on 11 kV LV winding -> Ik_slg ≈ c * Un / (sqrt(3) * Rn) = 1.1 * 11 / (sqrt(3) * 10) = 0.6986 kA
+    p.branches[0].neutral_r_ohm = 10.0;
+    let sc_ner = run_short_circuit(&p).expect("NER SC");
+    let lv_ner = sc_ner.buses.iter().find(|b| b.bus_id == b_lv).unwrap();
+    let expected_ka = (lv_ner.c_factor * 11.0) / (3.0_f64.sqrt() * 10.0);
+    assert!(
+        (lv_ner.ik_slg_ka - expected_ka).abs() < 0.02,
+        "10 ohm NER SLG expected ~{expected_ka:.3} kA, got {:.3} kA",
+        lv_ner.ik_slg_ka
+    );
+}
