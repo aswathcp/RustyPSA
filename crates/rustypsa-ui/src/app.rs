@@ -4,7 +4,7 @@ use rustypsa_core::{
     CABLE_LIBRARY, Project, ShortCircuitCase, Standard, TRANSFORMER_LIBRARY,
 };
 use rustypsa_solver::{
-    compute_network_health_full, run_advanced, run_arc_flash, run_cable_sizing, run_contingency,
+    compute_network_health_full, run_advanced, run_arc_flash_with_relays, run_cable_sizing, run_contingency,
     run_dc_pq_rel, run_design_ext, run_eigenvalue, run_grid_code, run_grounding, run_harmonics,
     run_load_flow, run_motor_starting, run_opf, run_planning, run_pv_curve, run_short_circuit,
     run_solver_crosscheck, run_tcc, run_time_series, run_transient_stability, run_v1_extras,
@@ -516,7 +516,7 @@ impl RustyPsaApp {
             };
             let (sc, af, tcc, gnd, gc) = match run_short_circuit(&proj) {
                 Ok(sc_r) => {
-                    let af_r = Some(run_arc_flash(&proj, &sc_r));
+                    let af_r = Some(run_arc_flash_with_relays(&proj, &sc_r));
                     let tcc_r = Some(run_tcc(&proj, Some(&sc_r)));
                     let gnd_r = Some(run_grounding(&proj, Some(&sc_r)));
                     let gc_r = Some(run_grid_code(&proj, Some(&sc_r)));
@@ -618,7 +618,7 @@ impl RustyPsaApp {
 
         match run_short_circuit(&self.project) {
             Ok(sc) => {
-                self.af_result = Some(run_arc_flash(&self.project, &sc));
+                self.af_result = Some(run_arc_flash_with_relays(&self.project, &sc));
                 self.tcc_result = Some(run_tcc(&self.project, Some(&sc)));
                 self.gnd_result = Some(run_grounding(&self.project, Some(&sc)));
                 self.gc_result = Some(run_grid_code(&self.project, Some(&sc)));

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     loadflow::LoadFlowResult,
-    matrix::invert_complex,
+    matrix::{invert_complex, invert_complex_diag_sparse},
     ybus::{build_sequence_ybus, NetworkIndex, Sequence},
     SolverError,
 };
@@ -107,13 +107,20 @@ pub fn run_harmonics(project: &Project, lf: Option<&LoadFlowResult>) -> Result<H
                 yh[i * n + i] = Complex64::new(1.0, 1.0);
             }
         }
-        let z_diag = match invert_complex(&yh, n) {
-            Ok(zh) => (0..n).map(|i| zh[i * n + i]).collect(),
+        let inv_diag = |mat: &[Complex64]| -> Result<Vec<Complex64>, SolverError> {
+            if n >= 40 {
+                invert_complex_diag_sparse(mat, n)
+            } else {
+                invert_complex(mat, n).map(|zh| (0..n).map(|i| zh[i * n + i]).collect())
+            }
+        };
+        let z_diag = match inv_diag(&yh) {
+            Ok(zd) => zd,
             Err(_) => {
                 // Fallback to scaled positive-sequence Y1 diagonal if singular at resonance
                 let y1 = build_sequence_ybus(project, &index, Sequence::Positive)?;
-                let z1 = invert_complex(&y1, n)?;
-                (0..n).map(|i| Complex64::new(z1[i * n + i].re * sqrt_h, z1[i * n + i].im * hf)).collect()
+                let zd1 = inv_diag(&y1)?;
+                zd1.into_iter().map(|z| Complex64::new(z.re * sqrt_h, z.im * hf)).collect()
             }
         };
         z_diag_by_h.push((h, frac, z_diag));

@@ -658,4 +658,16 @@ fn release_1_8_and_1_9_features() {
         cont.items.iter().any(|c| c.outage_branch_name.starts_with("GEN:")),
         "N-1 contingency must include non-slack generator outages"
     );
+
+    // 4.8 Sparse complex diagonal LU matches dense inversion exactly
+    let idx = rustypsa_solver::ybus::NetworkIndex::build(&p5).unwrap();
+    let y1 = rustypsa_solver::ybus::build_sequence_ybus(&p5, &idx, rustypsa_solver::ybus::Sequence::Positive).unwrap();
+    let dense = rustypsa_solver::matrix::invert_complex(&y1, idx.n).unwrap();
+    let sparse_diag = rustypsa_solver::matrix::invert_complex_diag_sparse(&y1, idx.n).unwrap();
+    for i in 0..idx.n {
+        assert!(
+            (dense[i * idx.n + i] - sparse_diag[i]).norm() < 1e-10,
+            "Sparse complex LU diagonal mismatch at bus {i}"
+        );
+    }
 }

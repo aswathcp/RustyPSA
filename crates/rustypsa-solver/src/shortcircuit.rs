@@ -3,10 +3,19 @@ use rustypsa_core::{BusSystem, ElementId, Project, Standard};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    matrix::invert_complex,
+    matrix::{invert_complex, invert_complex_diag_sparse},
     ybus::{build_bolted_y1, build_sequence_ybus, bus_c_factor, NetworkIndex, Sequence},
     SolverError,
 };
+
+fn z_diag(y: &[Complex64], n: usize) -> Result<Vec<Complex64>, SolverError> {
+    if n >= 40 {
+        invert_complex_diag_sparse(y, n)
+    } else {
+        let z = invert_complex(y, n)?;
+        Ok((0..n).map(|i| z[i * n + i]).collect())
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BusShortCircuitResult {
@@ -50,7 +59,7 @@ pub fn compute_bolted_3ph_faults(project: &Project) -> Result<Vec<f64>, SolverEr
     let n = index.n;
     let base_mva = project.settings.base_mva.max(1e-6);
     let y1 = build_bolted_y1(project, &index)?;
-    let z1 = invert_complex(&y1, n)?;
+    let z1 = z_diag(&y1, n)?;
     let sqrt3 = 3.0_f64.sqrt();
 
     let mut out = Vec::with_capacity(n);
@@ -59,7 +68,7 @@ pub fn compute_bolted_3ph_faults(project: &Project) -> Result<Vec<f64>, SolverEr
             out.push(0.0);
             continue;
         }
-        let z1_ii = z1[i * n + i];
+        let z1_ii = z1[i];
         let i_base_ka = base_mva / (sqrt3 * bus.nominal_kv.max(0.001));
         if z1_ii.norm() > 1e-12 {
             out.push((1.0 / z1_ii.norm()) * i_base_ka);
@@ -81,9 +90,9 @@ pub fn run_short_circuit(project: &Project) -> Result<ShortCircuitResult, Solver
     let y2 = build_sequence_ybus(project, &index, Sequence::Negative)?;
     let y0 = build_sequence_ybus(project, &index, Sequence::Zero)?;
 
-    let z1 = invert_complex(&y1, n)?;
-    let z2 = invert_complex(&y2, n)?;
-    let z0 = invert_complex(&y0, n)?;
+    let z1 = z_diag(&y1, n)?;
+    let z2 = z_diag(&y2, n)?;
+    let z0 = z_diag(&y0, n)?;
 
     let a = Complex64::from_polar(1.0, 120.0_f64.to_radians());
     let a2 = a * a;
@@ -122,9 +131,9 @@ pub fn run_short_circuit(project: &Project) -> Result<ShortCircuitResult, Solver
             });
             continue;
         }
-        let z1_ii = z1[i * n + i];
-        let z2_ii = z2[i * n + i];
-        let z0_ii = z0[i * n + i];
+        let z1_ii = z1[i];
+        let z2_ii = z2[i];
+        let z0_ii = z0[i];
 
         let scp = &project.settings.short_circuit;
         let c_factor = bus_c_factor(project, bus.nominal_kv);

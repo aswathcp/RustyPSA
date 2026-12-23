@@ -76,6 +76,37 @@ pub fn solve_real(a: &[f64], b: &[f64], n: usize) -> Result<Vec<f64>, SolverErro
     Ok(x)
 }
 
+/// Compute the diagonal entries of `A^{-1}` for a complex sparse matrix using `faer` sparse LU.
+/// Dramatically faster than dense Gauss-Jordan (`O(n^3)`) for Short Circuit and Harmonics on
+/// large grids (`n >= 40`).
+pub fn invert_complex_diag_sparse(a: &[Complex64], n: usize) -> Result<Vec<Complex64>, SolverError> {
+    use faer::linalg::solvers::Solve;
+    use faer::sparse::{SparseColMat, Triplet};
+    use faer::{c64, Col};
+
+    let mut triplets = Vec::with_capacity(n * 4);
+    for r in 0..n {
+        for c in 0..n {
+            let v = a[r * n + c];
+            if v.norm() > 1e-18 {
+                triplets.push(Triplet::new(r, c, c64::new(v.re, v.im)));
+            }
+        }
+    }
+    let mat = SparseColMat::<usize, c64>::try_new_from_triplets(n, n, &triplets)
+        .map_err(|_| SolverError::SingularMatrix(0))?;
+    let lu = mat.sp_lu().map_err(|_| SolverError::SingularMatrix(0))?;
+
+    let mut diag = Vec::with_capacity(n);
+    for i in 0..n {
+        let rhs = Col::from_fn(n, |r| if r == i { c64::new(1.0, 0.0) } else { c64::new(0.0, 0.0) });
+        let x = lu.solve(&rhs);
+        let d = x[i];
+        diag.push(Complex64::new(d.re, d.im));
+    }
+    Ok(diag)
+}
+
 /// Invert a complex square matrix using Gauss-Jordan elimination with partial pivoting.
 pub fn invert_complex(a: &[Complex64], n: usize) -> Result<Vec<Complex64>, SolverError> {
     let mut m = a.to_vec();
