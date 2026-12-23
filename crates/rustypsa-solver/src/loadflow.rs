@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use num_complex::Complex64;
-use rustypsa_core::{BusType, ElementId, LoadFlowMethod, Project};
+use rustypsa_core::{BusType, ElementId, LoadFlowMethod, LoadModel, Project};
 use serde::{Deserialize, Serialize};
 
 use crate::{matrix::solve_real, ybus::{build_ybus, NetworkIndex}, SolverError};
@@ -69,7 +69,7 @@ pub fn run_load_flow(project: &Project) -> Result<LoadFlowResult, SolverError> {
     let index = NetworkIndex::build(project)?;
     let n = index.n;
     let base_mva = project.settings.base_mva.max(1e-6);
-    let ybus = build_ybus(project, &index)?;
+    let mut ybus = build_ybus(project, &index)?;
 
     // Determine slack bus
     let slack_idx = project
@@ -94,8 +94,13 @@ pub fn run_load_flow(project: &Project) -> Result<LoadFlowResult, SolverError> {
     let mut q_min_bus = vec![0.0; n];
     let mut q_max_bus = vec![0.0; n];
     let mut has_q_lim = vec![false; n];
-    let mut p_load = vec![0.0; n];
-    let mut q_load = vec![0.0; n];
+    let mut p_load_p = vec![0.0; n];
+    let mut q_load_p = vec![0.0; n];
+    let mut p_load_i = vec![0.0; n];
+    let mut q_load_i = vec![0.0; n];
+    let mut p_load_z = vec![0.0; n];
+    let mut q_load_z = vec![0.0; n];
+    let mut has_const_i = false;
     let mut v_mag: Vec<f64> = project.buses.iter().map(|b| b.v_set_pu.max(0.5)).collect();
     let mut theta: Vec<f64> = project.buses.iter().map(|b| b.angle_deg.to_radians()).collect();
 
@@ -120,29 +125,53 @@ pub fn run_load_flow(project: &Project) -> Result<LoadFlowResult, SolverError> {
             continue;
         }
         let i = index.idx(l.bus_id)?;
-        p_load[i] += l.p_mw;
-        q_load[i] += l.q_mvar;
+        match l.load_model {
+            LoadModel::ConstantPower => {
+                p_load_p[i] += l.p_mw;
+                q_load_p[i] += l.q_mvar;
+            }
+            LoadModel::ConstantCurrent => {
+                p_load_i[i] += l.p_mw;
+                q_load_i[i] += l.q_mvar;
+                has_const_i = true;
+            }
+            LoadModel::ConstantImpedance => {
+                p_load_z[i] += l.p_mw;
+                q_load_z[i] += l.q_mvar;
+                // Exact shunt admittance at nominal voltage V = 1.0 pu:
+                // S_Z = V^2 * conj(Y_Z) => Y_Z = (P_Z - j Q_Z) / S_base
+                ybus[i * n + i] += Complex64::new(l.p_mw / base_mva, -l.q_mvar / base_mva);
+            }
+        }
     }
     for m in &project.motors {
         if !m.in_service {
             continue;
         }
         let i = index.idx(m.bus_id)?;
-        p_load[i] += m.input_mw();
-        q_load[i] += m.input_mvar();
+        p_load_p[i] += m.input_mw();
+        q_load_p[i] += m.input_mvar();
     }
 
-    let p_spec: Vec<f64> = (0..n).map(|i| (p_gen_sched[i] - p_load[i]) / base_mva).collect();
-    let mut q_spec: Vec<f64> = (0..n).map(|i| (q_gen_sched[i] - q_load[i]) / base_mva).collect();
+    let mut q_spec_gen_override: Vec<Option<f64>> = vec![None; n];
+    let mut p_spec: Vec<f64> = (0..n)
+        .map(|i| (p_gen_sched[i] - (p_load_p[i] + p_load_i[i] * v_mag[i])) / base_mva)
+        .collect();
+    let mut q_spec: Vec<f64> = (0..n)
+        .map(|i| (q_gen_sched[i] - (q_load_p[i] + q_load_i[i] * v_mag[i])) / base_mva)
+        .collect();
 
     let tol = project.settings.lf_tolerance.max(1e-10);
     let max_iter = project.settings.lf_max_iter.max(1);
 
     // Outer loop enforcing generator reactive power limits (PV -> PQ switching)
+    // and updating constant-current ZIP load injections until self-consistent.
     let mut converged = false;
     let mut iterations = 0_usize;
     let mut max_mismatch_pu = 0.0_f64;
-    for _q_pass in 0..8 {
+    let outer_limit = if has_const_i { 25 } else { 8 };
+    for _q_pass in 0..outer_limit {
+        let v_prev = if has_const_i { v_mag.clone() } else { Vec::new() };
         let (conv, it, mm) = match project.settings.load_flow_method {
             LoadFlowMethod::NewtonRaphson => solve_nr(&ybus, &bus_types, &p_spec, &q_spec, &mut v_mag, &mut theta, tol, max_iter)?,
             LoadFlowMethod::GaussSeidel => solve_gs(&ybus, &bus_types, &p_spec, &q_spec, &mut v_mag, &mut theta, tol, max_iter)?,
@@ -167,18 +196,33 @@ pub fn run_load_flow(project: &Project) -> Result<LoadFlowResult, SolverError> {
             for j in 0..n {
                 i_inj += ybus[i * n + j] * v_tmp[j];
             }
-            let q_gen = (v_tmp[i] * i_inj.conj() * base_mva).im + q_load[i];
+            let q_load_actual = q_load_p[i] + q_load_i[i] * v_mag[i] + q_load_z[i] * v_mag[i] * v_mag[i];
+            let q_gen = (v_tmp[i] * i_inj.conj() * base_mva).im + q_load_actual;
             if q_gen > q_max_bus[i] + 1e-4 {
                 bus_types[i] = BusType::PQ;
-                q_spec[i] = (q_max_bus[i] - q_load[i]) / base_mva;
+                q_spec_gen_override[i] = Some(q_max_bus[i]);
                 switched = true;
             } else if q_gen < q_min_bus[i] - 1e-4 {
                 bus_types[i] = BusType::PQ;
-                q_spec[i] = (q_min_bus[i] - q_load[i]) / base_mva;
+                q_spec_gen_override[i] = Some(q_min_bus[i]);
                 switched = true;
             }
         }
-        if !switched {
+        let mut zip_delta = 0.0_f64;
+        if has_const_i {
+            for i in 0..n {
+                if p_load_i[i].abs() > 0.0 || q_load_i[i].abs() > 0.0 {
+                    zip_delta = zip_delta.max((v_mag[i] - v_prev[i]).abs());
+                }
+            }
+        }
+        if switched || (has_const_i && zip_delta > tol.min(1e-7)) {
+            for i in 0..n {
+                let qg = q_spec_gen_override[i].unwrap_or(q_gen_sched[i]);
+                p_spec[i] = (p_gen_sched[i] - (p_load_p[i] + p_load_i[i] * v_mag[i])) / base_mva;
+                q_spec[i] = (qg - (q_load_p[i] + q_load_i[i] * v_mag[i])) / base_mva;
+            }
+        } else {
             break;
         }
     }
@@ -199,14 +243,16 @@ pub fn run_load_flow(project: &Project) -> Result<LoadFlowResult, SolverError> {
         for j in 0..n {
             i_inj += ybus[i * n + j] * v_c[j];
         }
+        let p_load_actual = p_load_p[i] + p_load_i[i] * v_mag[i] + p_load_z[i] * v_mag[i] * v_mag[i];
+        let q_load_actual = q_load_p[i] + q_load_i[i] * v_mag[i] + q_load_z[i] * v_mag[i] * v_mag[i];
         let s_inj = v_c[i] * i_inj.conj() * base_mva;
-        let p_gen = s_inj.re + p_load[i];
-        let q_gen = s_inj.im + q_load[i];
+        let p_gen = s_inj.re + p_load_actual;
+        let q_gen = s_inj.im + q_load_actual;
 
         total_gen_mw += p_gen;
         total_gen_mvar += q_gen;
-        total_load_mw += p_load[i];
-        total_load_mvar += q_load[i];
+        total_load_mw += p_load_actual;
+        total_load_mvar += q_load_actual;
 
         let violation = if v_mag[i] < project.settings.min_voltage_pu {
             VoltageViolation::UnderVoltage
@@ -227,8 +273,8 @@ pub fn run_load_flow(project: &Project) -> Result<LoadFlowResult, SolverError> {
             angle_deg: theta[i].to_degrees(),
             p_gen_mw: p_gen,
             q_gen_mvar: q_gen,
-            p_load_mw: p_load[i],
-            q_load_mvar: q_load[i],
+            p_load_mw: p_load_actual,
+            q_load_mvar: q_load_actual,
             violation,
         });
     }

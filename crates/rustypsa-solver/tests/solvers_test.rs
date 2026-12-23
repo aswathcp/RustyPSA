@@ -814,3 +814,42 @@ fn release_1_8_and_1_9_features() {
         assert!(hm_ms < 2000, "1000-bus release Harmonics exceeded 2 s target: {hm_ms} ms");
     }
 }
+
+#[test]
+fn zip_load_models_match_hand_calculations() {
+    use rustypsa_core::{Branch, BusType, Generator, Load, LoadModel, Project};
+
+    let solve_for = |model: LoadModel| {
+        let mut p = Project::new("ZIP 2-bus", "Hand-calculated ZIP test");
+        p.settings.base_mva = 100.0;
+        let b1 = p.add_bus("Slack", 100.0, BusType::Slack, 0.0, 0.0);
+        let b2 = p.add_bus("Load", 100.0, BusType::PQ, 100.0, 0.0);
+        let gid = p.alloc_id();
+        p.generators.push(Generator::utility_grid(gid, "Grid", b1, 10000.0, 0.1, 1.0));
+        let bid = p.alloc_id();
+        p.branches.push(Branch::line(bid, "R0.1", b1, b2, 0.1, 0.0, 0.0, 500.0, 1.0));
+        let lid = p.alloc_id();
+        let mut load = Load::new(lid, "L1", b2, 100.0, 0.0);
+        load.load_model = model;
+        p.loads.push(load);
+        let lf = run_load_flow(&p).expect("LF converges");
+        assert!(lf.converged);
+        let bus2 = lf.buses.iter().find(|b| b.bus_id == b2).unwrap();
+        (bus2.v_pu, bus2.p_load_mw)
+    };
+
+    // Constant P: V^2 - V + 0.1 = 0 -> V = (1 + sqrt(0.6))/2 = 0.88729833 pu, P = 100.0 MW
+    let (v_p, p_p) = solve_for(LoadModel::ConstantPower);
+    assert!((v_p - 0.887_298).abs() < 1e-4, "Constant P V={v_p:.6}");
+    assert!((p_p - 100.0).abs() < 1e-3, "Constant P P={p_p:.4}");
+
+    // Constant I: I = 1.0 pu -> V = 1.0 - 0.1 = 0.900000 pu, P = 90.0 MW
+    let (v_i, p_i) = solve_for(LoadModel::ConstantCurrent);
+    assert!((v_i - 0.900_000).abs() < 1e-4, "Constant I V={v_i:.6}");
+    assert!((p_i - 90.0).abs() < 1e-2, "Constant I P={p_i:.4}");
+
+    // Constant Z: voltage divider V = 1.0 / (1.0 + 0.1) = 0.909091 pu, P = 82.6446 MW
+    let (v_z, p_z) = solve_for(LoadModel::ConstantImpedance);
+    assert!((v_z - (1.0 / 1.1)).abs() < 1e-4, "Constant Z V={v_z:.6}");
+    assert!((p_z - (100.0 / 1.21)).abs() < 1e-2, "Constant Z P={p_z:.4}");
+}
