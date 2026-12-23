@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [1.5.2] - 2026-12-23
+
+### Fixed & Added
+- **Multi-Arch Windows Installer Build Fix (`rustypsa-setup`)** — replaced the hardcoded `target/release/rustypsa.exe` path with `build.rs` target-aware resolution (`target/<TARGET>/<PROFILE>/rustypsa.exe`, falling back to `target/<PROFILE>/rustypsa.exe`) so both `x86_64-pc-windows-msvc` and `aarch64-pc-windows-msvc` installers build cleanly.
+- **macOS `.dmg` Drag-to-Applications Installer** — added `scripts/package-macos-dmg.sh` (creates `RustyPSA.app` with generated `.icns` icon, `Info.plist`, ad-hoc `codesign`, and `/Applications` symlink inside a compressed `.dmg`) and integrated it into `.github/workflows/release.yml`.
+- **Documentation & Packaging Hygiene** — updated `README.md` for `v1.5.2` with all 6 desktop architectures (`x86_64` & `arm64`), macOS `.dmg` install instructions, and local cross-build commands; added `/dist-local` to `.gitignore`.
+
+---
+
 ## [1.5.1] - 2026-12-23
 
 ### Fixed & Improved

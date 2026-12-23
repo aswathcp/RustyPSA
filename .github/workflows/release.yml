@@ -67,7 +67,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $tag = if ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}" } else { "v1.5.1" }
+          $tag = if ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}" } else { "v1.5.2" }
           New-Item -ItemType Directory -Force -Path dist-ci | Out-Null
           $outDir = "target/${{ matrix.target }}/release"
           Copy-Item "$outDir/rustypsa-setup.exe" "dist-ci/${{ matrix.asset_prefix }}-Setup-$tag.exe"
@@ -77,9 +77,13 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           TAG="${GITHUB_REF_NAME}"
-          [[ "$TAG" == v* ]] || TAG="v1.5.1"
+          [[ "$TAG" == v* ]] || TAG="v1.5.2"
           mkdir -p dist-ci
           tar -czf "dist-ci/${{ matrix.asset_prefix }}-${TAG}.tar.gz" -C "target/${{ matrix.target }}/release" rustypsa -C "${{ github.workspace }}" README.md LICENSE-MIT LICENSE-APACHE assets/icon.png
+          if [[ "${{ runner.os }}" == "macOS" ]]; then
+            VER="${TAG#v}"
+            bash scripts/package-macos-dmg.sh "target/${{ matrix.target }}/release/rustypsa" "dist-ci/${{ matrix.asset_prefix }}-${TAG}.dmg" "$VER"
+          fi
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
