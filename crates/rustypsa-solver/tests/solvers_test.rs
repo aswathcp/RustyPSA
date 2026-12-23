@@ -112,7 +112,13 @@ fn industrial_plant_full_suite() {
 
     let sc = run_short_circuit(&p).expect("Short circuit");
     assert_eq!(sc.buses.len(), p.buses.len());
-    assert!(sc.buses.iter().all(|b| b.ik_3ph_ka > 0.0 && b.ip_3ph_ka >= b.ik_3ph_ka));
+    assert!(sc.buses.iter().zip(p.buses.iter()).all(|(b, bus)| {
+        if bus.system == rustypsa_core::BusSystem::DC {
+            b.ik_3ph_ka == 0.0
+        } else {
+            b.ik_3ph_ka > 0.0 && b.ip_3ph_ka >= b.ik_3ph_ka
+        }
+    }));
 
     let af = run_arc_flash(&p, &sc);
     assert_eq!(af.buses.len(), p.buses.len());
@@ -453,4 +459,114 @@ fn reliability_user_params_and_100_bus_speed() {
     let lf_1k = run_load_flow(&huge).expect("1000-bus LF");
     assert!(lf_1k.converged, "1000-bus grid should converge");
     assert!(lf_1k.solve_time_us < 1_000_000, "1000-bus sparse NR exceeded 1 s: {} us", lf_1k.solve_time_us);
+}
+
+#[test]
+fn release_1_6_correctness_fixes() {
+    use rustypsa_core::{Branch, BusType, Generator, Project, ProtectiveDevice, RelayCurve};
+
+    // 1.1 Utility fault current (IEC 60909 Eq. 10): 1,000 MVA at 132 kV => 4.374 kA (NOT 4.811 kA)
+    let mut u = Project::new("Utility 132kV", "IEC 60909 Eq. 10 test");
+    u.settings.standard = Standard::IEC;
+    u.settings.base_mva = 100.0;
+    let b_u = u.add_bus("Grid 132 kV", 132.0, BusType::Slack, 0.0, 0.0);
+    let gid = u.alloc_id();
+    u.generators.push(Generator::utility_grid(gid, "Util", b_u, 1000.0, 0.1, 1.0));
+    let sc_u = run_short_circuit(&u).expect("Utility SC");
+    let expected_ka = 1000.0 / (3.0_f64.sqrt() * 132.0); // 4.3739 kA
+    assert!(
+        (sc_u.buses[0].ik_3ph_ka - expected_ka).abs() < 0.005,
+        "1000 MVA @ 132 kV must give {expected_ka:.3} kA, got {:.3} kA",
+        sc_u.buses[0].ik_3ph_ka
+    );
+
+    // 1.2 DC buses excluded from AC load flow losses/loading and AC short circuit
+    let p_demo = preset_industrial_plant();
+    let lf_demo = run_load_flow(&p_demo).expect("Demo LF");
+    assert!(
+        !lf_demo.branches.iter().any(|b| b.branch_name.contains("RECT-DC1")),
+        "DC rectifier branch must not appear in AC branch flows"
+    );
+    assert!(
+        lf_demo.total_loss_mw < 0.2,
+        "Demo plant AC losses should be ~0.055 MW (not 1.83 MW), got {:.4} MW",
+        lf_demo.total_loss_mw
+    );
+    let sc_demo = run_short_circuit(&p_demo).expect("Demo SC");
+    let dc_sc = sc_demo.buses.iter().find(|b| b.bus_name.contains("DC Bus")).unwrap();
+    assert_eq!(dc_sc.ik_3ph_ka, 0.0, "DC bus must not receive AC fault current");
+    assert_eq!(dc_sc.ik_slg_ka, 0.0, "DC bus must not receive AC SLG fault current");
+
+    // 1.3 Arc flash bolted fault current uses nominal 1.0 pu without IEC c / K_T / K_G
+    let mut afp = Project::new("AF 2-Bus", "Bolted I_bf test");
+    afp.settings.standard = Standard::IEC;
+    afp.settings.base_mva = 100.0;
+    let b1 = afp.add_bus("Src 11 kV", 11.0, BusType::Slack, 0.0, 0.0);
+    let b2 = afp.add_bus("Load 11 kV", 11.0, BusType::PQ, 100.0, 0.0);
+    let ag = afp.alloc_id();
+    afp.generators.push(Generator::utility_grid(ag, "Util11", b1, 1000.0, 0.1, 1.0));
+    let abr = afp.alloc_id();
+    afp.branches.push(Branch::line(abr, "Tie", b1, b2, 0.0, 0.1, 0.0, 100.0, 1.0));
+    let sc_af = run_short_circuit(&afp).expect("AF SC");
+    let af_res = run_arc_flash(&afp, &sc_af);
+    // At b1: Z_src = 0.1 pu (no c), I_bf = 1000 / (sqrt(3)*11) = 52.486 kA
+    let expected_ibf_b1 = 1000.0 / (3.0_f64.sqrt() * 11.0);
+    assert!(
+        (af_res.buses[0].i_bf_ka - expected_ibf_b1).abs() < 0.01,
+        "Expected bolted I_bf at b1 = {expected_ibf_b1:.3} kA, got {:.3} kA",
+        af_res.buses[0].i_bf_ka
+    );
+    // At b2: Z_src (0.00995+j0.0995) + j0.10 => |Z| = 0.19975 pu
+    let i_base_11 = 100.0 / (3.0_f64.sqrt() * 11.0);
+    let xr: f64 = 1.0 / 0.1;
+    let x_src = 0.1 * xr / (1.0 + xr * xr).sqrt();
+    let r_src = x_src * 0.1;
+    let z_b2 = (r_src * r_src + (x_src + 0.1) * (x_src + 0.1)).sqrt();
+    let expected_ibf_b2 = i_base_11 / z_b2;
+    assert!(
+        (af_res.buses[1].i_bf_ka - expected_ibf_b2).abs() < 0.01,
+        "Expected bolted I_bf at b2 = {expected_ibf_b2:.3} kA, got {:.3} kA",
+        af_res.buses[1].i_bf_ka
+    );
+
+    // 1.4 Unearthed sections: demo plant solves SC with GTG-1 off and with all transformers Dd0
+    let mut p_no_gtg = preset_industrial_plant();
+    if let Some(g) = p_no_gtg.generators.iter_mut().find(|g| g.name.contains("GTG-1")) {
+        g.in_service = false;
+    }
+    assert!(run_short_circuit(&p_no_gtg).is_ok(), "SC must succeed with GTG-1 out of service");
+    for br in &mut p_no_gtg.branches {
+        if br.kind == rustypsa_core::BranchKind::Transformer {
+            br.vector_group = "Dd0".to_string();
+        }
+    }
+    assert!(run_short_circuit(&p_no_gtg).is_ok(), "SC must succeed with all transformers Dd0");
+
+    // 1.5 Relay coordination: instantaneous elements & transformer ratio conversion
+    let mut tp = Project::new("TCC Inst Test", "Both trip in 20 ms");
+    let t_hv = tp.add_bus("HV 11 kV", 11.0, BusType::Slack, 0.0, 0.0);
+    let t_lv = tp.add_bus("LV 0.4 kV", 0.4, BusType::PQ, 0.0, 100.0);
+    let tg = tp.alloc_id();
+    tp.generators.push(Generator::utility_grid(tg, "Util", t_hv, 500.0, 0.1, 1.0));
+    let tbr = tp.alloc_id();
+    tp.branches.push(Branch::transformer(tbr, "TX", t_hv, t_lv, 0.05, 0.5, 2.0, 1.0));
+    let r_up_id = tp.alloc_id();
+    let mut r_up = ProtectiveDevice::new(r_up_id, "R-HV", t_hv, 100.0, 0.5, RelayCurve::IecStandardInverse);
+    r_up.inst_pickup_a = 200.0; // trips in 20 ms for through fault (10 kA LV => 363 A HV)
+    tp.relays.push(r_up);
+    let r_dn_id = tp.alloc_id();
+    let mut r_dn = ProtectiveDevice::new(r_dn_id, "R-LV", t_lv, 1000.0, 0.1, RelayCurve::IecStandardInverse);
+    r_dn.inst_pickup_a = 2000.0; // trips in 20 ms
+    tp.relays.push(r_dn);
+    let sc_t = run_short_circuit(&tp).expect("TCC SC");
+    let tcc_res = run_tcc(&tp, Some(&sc_t));
+    assert_eq!(tcc_res.cti_checks.len(), 1);
+    assert_eq!(
+        tcc_res.cti_checks[0].status, "MISCOORD",
+        "Two relays both tripping in 20 ms must be MISCOORD, got {} (t_up={}, t_dn={}, cti={} ms)",
+        tcc_res.cti_checks[0].status,
+        tcc_res.cti_checks[0].t_up_s,
+        tcc_res.cti_checks[0].t_down_s,
+        tcc_res.cti_checks[0].cti_ms
+    );
 }

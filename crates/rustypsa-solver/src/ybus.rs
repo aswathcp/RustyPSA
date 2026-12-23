@@ -90,12 +90,46 @@ pub enum Sequence {
     Zero,
 }
 
+/// Compute IEC 60909 voltage factor `c` (or IEEE pre-fault factor) for a bus.
+pub fn bus_c_factor(project: &Project, nominal_kv: f64) -> f64 {
+    let scp = &project.settings.short_circuit;
+    match (project.settings.standard, scp.case) {
+        (rustypsa_core::Standard::IEC, rustypsa_core::ShortCircuitCase::Maximum) => {
+            if nominal_kv <= 1.0 {
+                if scp.lv_tolerance_pct >= 9.0 { 1.10 } else { 1.05 }
+            } else {
+                1.10
+            }
+        }
+        (rustypsa_core::Standard::IEC, rustypsa_core::ShortCircuitCase::Minimum) => {
+            if nominal_kv <= 1.0 { 0.95 } else { 1.00 }
+        }
+        (rustypsa_core::Standard::IEEE, rustypsa_core::ShortCircuitCase::Maximum) => 1.05,
+        (rustypsa_core::Standard::IEEE, rustypsa_core::ShortCircuitCase::Minimum) => 0.95,
+    }
+}
+
 /// Build sequence admittance matrix (Y1, Y2, or Y0) for Short Circuit & Motor Starting studies.
 /// Adds source admittances from utility grids, synchronous generators, and induction motors.
 pub fn build_sequence_ybus(
     project: &Project,
     index: &NetworkIndex,
     seq: Sequence,
+) -> Result<Vec<Complex64>, SolverError> {
+    build_sequence_ybus_inner(project, index, seq, true)
+}
+
+/// Build positive-sequence admittance matrix WITHOUT IEC `c`, `K_T`, or `K_G` correction factors.
+/// Used by IEEE 1584-2018 arc flash calculations for bolted 3-phase fault current.
+pub fn build_bolted_y1(project: &Project, index: &NetworkIndex) -> Result<Vec<Complex64>, SolverError> {
+    build_sequence_ybus_inner(project, index, Sequence::Positive, false)
+}
+
+fn build_sequence_ybus_inner(
+    project: &Project,
+    index: &NetworkIndex,
+    seq: Sequence,
+    apply_iec_factors: bool,
 ) -> Result<Vec<Complex64>, SolverError> {
     let n = index.n;
     let mut y = vec![Complex64::new(0.0, 0.0); n * n];
@@ -107,12 +141,21 @@ pub fn build_sequence_ybus(
         }
         let i = index.idx(br.from_bus)?;
         let j = index.idx(br.to_bus)?;
+        // Never couple DC buses into AC sequence admittance matrices
+        if project.buses[i].system == rustypsa_core::BusSystem::DC
+            || project.buses[j].system == rustypsa_core::BusSystem::DC
+        {
+            continue;
+        }
         let mut z = match seq {
             Sequence::Positive | Sequence::Negative => Complex64::new(br.r_pu, br.x_pu),
             Sequence::Zero => Complex64::new(br.r0_pu.max(br.r_pu), br.x0_pu.max(br.x_pu * 0.85)),
         };
         // IEC 60909 Eq. (12b) impedance correction factor K_T for network transformers
-        if br.kind == rustypsa_core::BranchKind::Transformer {
+        if apply_iec_factors
+            && project.settings.standard == rustypsa_core::Standard::IEC
+            && br.kind == rustypsa_core::BranchKind::Transformer
+        {
             let x_t_own = (br.x_pu * br.rating_mva / base_mva).clamp(0.01, 0.30);
             let k_t = (0.95 * 1.10) / (1.0 + 0.6 * x_t_own);
             z *= k_t;
@@ -162,8 +205,18 @@ pub fn build_sequence_ybus(
             continue;
         }
         let i = index.idx(g.bus_id)?;
+        if project.buses[i].system == rustypsa_core::BusSystem::DC {
+            continue;
+        }
         let z_pu = if g.is_utility_grid && g.sc_mva > 1e-3 {
-            let z_mag = base_mva / g.sc_mva;
+            // IEC 60909 Eq. (10): Z_Q = c * U_n^2 / S_k'' => z_Q = c * S_base / S_k''
+            // Applying c consistently ensures S_k'' = 1000 MVA at 132 kV gives 4.374 kA.
+            let c_scale = if apply_iec_factors && project.settings.standard == rustypsa_core::Standard::IEC {
+                bus_c_factor(project, project.buses[i].nominal_kv)
+            } else {
+                1.0
+            };
+            let z_mag = (c_scale * base_mva) / g.sc_mva;
             let xr = 1.0 / g.rx_ratio.max(0.01);
             let x_val = z_mag * xr / (1.0 + xr * xr).sqrt();
             let r_val = x_val * g.rx_ratio;
@@ -174,9 +227,13 @@ pub fn build_sequence_ybus(
         } else {
             let s_scale = base_mva / g.s_rated_mva.max(0.1);
             // IEC 60909 Eq. (18) generator impedance correction factor K_G
-            let c_max = if project.buses[i].nominal_kv > 1.0 { 1.10 } else { 1.05 };
-            let sin_phi_rg = (1.0 - (0.85_f64).powi(2)).sqrt(); // typical rated PF = 0.85
-            let k_g = c_max / (1.0 + g.x_d_pp_pu.max(0.01) * sin_phi_rg);
+            let k_g = if apply_iec_factors && project.settings.standard == rustypsa_core::Standard::IEC {
+                let c_max = if project.buses[i].nominal_kv > 1.0 { 1.10 } else { 1.05 };
+                let sin_phi_rg = (1.0 - (0.85_f64).powi(2)).sqrt(); // typical rated PF = 0.85
+                c_max / (1.0 + g.x_d_pp_pu.max(0.01) * sin_phi_rg)
+            } else {
+                1.0
+            };
             let x_seq = match seq {
                 Sequence::Positive => g.x_d_pp_pu,
                 Sequence::Negative => g.x2_pu,
@@ -195,6 +252,9 @@ pub fn build_sequence_ybus(
                 continue;
             }
             let i = index.idx(m.bus_id)?;
+            if project.buses[i].system == rustypsa_core::BusSystem::DC {
+                continue;
+            }
             let mva = m.rated_mva().max(1e-4);
             let x_m_on_own = 1.0 / m.lrc_multiplier.max(1.0);
             let x_pu = x_m_on_own * (base_mva / mva);
@@ -203,12 +263,21 @@ pub fn build_sequence_ybus(
         }
     }
 
-    // Tiny grounding shunt on zero sequence to prevent floating islands
+    // Tiny grounding shunt on DC buses in Y1/Y2 so matrix stays invertible (results masked in SC)
+    if !matches!(seq, Sequence::Zero) {
+        for (i, bus) in project.buses.iter().enumerate() {
+            if bus.system == rustypsa_core::BusSystem::DC && y[i * n + i].norm() < 1e-10 {
+                y[i * n + i] += Complex64::new(1e-6, 0.0);
+            }
+        }
+    }
+
+    // Tiny grounding conductance on every bus in zero sequence so unearthed islands
+    // (e.g., GTG-1 off or all-Dd0 transformers) remain strictly invertible without
+    // distorting grounded fault currents.
     if matches!(seq, Sequence::Zero) {
         for i in 0..n {
-            if y[i * n + i].norm() < 1e-10 {
-                y[i * n + i] += Complex64::new(1e-6, -1e-6);
-            }
+            y[i * n + i] += Complex64::new(1e-8, 0.0);
         }
     }
 

@@ -8,7 +8,7 @@ use uom::si::length::millimeter;
 use uom::si::radiant_exposure::joule_per_square_centimeter;
 use uom::si::time::second;
 
-use crate::shortcircuit::ShortCircuitResult;
+use crate::shortcircuit::{compute_bolted_3ph_faults, ShortCircuitResult};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BusArcFlashResult {
@@ -64,10 +64,17 @@ fn map_ec(ec: ElectrodeConfig) -> ElectrodeConfiguration {
 /// Any bus outside IEEE 1584-2018 bounds (e.g., `> 15 kV`, `< 208 V`, `DC`, or `I_bf` out of range)
 /// is explicitly flagged `in_ieee1584_scope = false` with zeroed hazard values.
 pub fn run_arc_flash(project: &Project, sc: &ShortCircuitResult) -> ArcFlashResult {
+    // IEEE 1584-2018 uses bolted 3-phase fault current WITHOUT IEC c, K_T, or K_G factors.
+    let bolted_ka = compute_bolted_3ph_faults(project).ok();
     let mut buses = Vec::with_capacity(project.buses.len());
 
-    for (bus, sc_bus) in project.buses.iter().zip(sc.buses.iter()) {
-        let i_bf_ka = sc_bus.ik_3ph_ka.max(0.0);
+    for (idx, (bus, sc_bus)) in project.buses.iter().zip(sc.buses.iter()).enumerate() {
+        let i_bf_ka = bolted_ka
+            .as_ref()
+            .and_then(|v| v.get(idx))
+            .copied()
+            .unwrap_or(sc_bus.ik_3ph_ka)
+            .max(0.0);
         let d_mm = bus.working_distance_mm.max(305.0);
         let t_s = bus.arcing_time_s.clamp(0.01, 2.0);
         let g_mm = bus.gap_mm;

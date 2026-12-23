@@ -104,7 +104,16 @@ pub fn run_tcc(project: &Project, sc: Option<&ShortCircuitResult>) -> TccResult 
         }
         let kv_from = project.find_bus(br.from_bus).map(|b| b.nominal_kv).unwrap_or(0.0);
         let kv_to = project.find_bus(br.to_bus).map(|b| b.nominal_kv).unwrap_or(0.0);
-        let (up_bus, dn_bus) = if kv_from >= kv_to { (br.from_bus, br.to_bus) } else { (br.to_bus, br.from_bus) };
+        let (up_bus, dn_bus, kv_up, kv_dn) = if kv_from >= kv_to {
+            (br.from_bus, br.to_bus, kv_from, kv_to)
+        } else {
+            (br.to_bus, br.from_bus, kv_to, kv_from)
+        };
+        let ratio_dn_to_up = if kv_up > 1e-6 && kv_dn > 1e-6 {
+            kv_dn / kv_up
+        } else {
+            1.0
+        };
         for ru in active_relays.iter().filter(|r| r.bus_id == up_bus) {
             for rd in active_relays.iter().filter(|r| r.bus_id == dn_bus) {
                 let (Some(up_res), Some(dn_res)) = (
@@ -113,9 +122,12 @@ pub fn run_tcc(project: &Project, sc: Option<&ShortCircuitResult>) -> TccResult 
                 ) else {
                     continue;
                 };
-                let ref_i = dn_res.fault_current_a.min(up_res.fault_current_a).max(dn_res.pickup_a.max(up_res.pickup_a) * 2.0);
-                let t_down = relay_trip_time(dn_res.curve, ref_i, dn_res.pickup_a, dn_res.tds, 0.0);
-                let t_up = relay_trip_time(up_res.curve, ref_i, up_res.pickup_a, up_res.tds, 0.0);
+                // Through-fault current on the downstream bus, referred across transformer to upstream side
+                let ref_i_dn = dn_res.fault_current_a.max(dn_res.pickup_a * 2.0);
+                let ref_i_up = ref_i_dn * ratio_dn_to_up;
+                // Include instantaneous overcurrent elements (50) — do not hardcode inst_a = 0
+                let t_down = relay_trip_time(dn_res.curve, ref_i_dn, dn_res.pickup_a, dn_res.tds, rd.inst_pickup_a);
+                let t_up = relay_trip_time(up_res.curve, ref_i_up, up_res.pickup_a, up_res.tds, ru.inst_pickup_a);
                 let cti_ms = (t_up - t_down) * 1000.0;
                 let status = if cti_ms >= 250.0 {
                     "OK (>= 250 ms)".to_string()
@@ -127,7 +139,7 @@ pub fn run_tcc(project: &Project, sc: Option<&ShortCircuitResult>) -> TccResult 
                 cti_checks.push(TccCtiCheck {
                     downstream: dn_res.name.clone(),
                     upstream: up_res.name.clone(),
-                    ref_fault_a: ref_i,
+                    ref_fault_a: ref_i_dn,
                     t_down_s: t_down,
                     t_up_s: t_up,
                     cti_ms,

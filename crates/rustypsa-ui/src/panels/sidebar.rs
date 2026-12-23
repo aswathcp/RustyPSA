@@ -75,9 +75,29 @@ pub fn draw_sidebar(app: &mut RustyPsaApp, ui: &mut Ui) {
                     }
                 };
 
-                let lf_b = badge(app.lf_result.is_some(), app.lf_result.as_ref().map(|r| r.converged).unwrap_or(false));
+                let lf_b = badge(
+                    app.lf_result.is_some(),
+                    app.lf_result.as_ref().map(|r| {
+                        r.converged
+                            && r.buses.iter().all(|b| matches!(b.violation, rustypsa_solver::VoltageViolation::Normal))
+                            && r.branches.iter().all(|br| !br.overloaded)
+                    }).unwrap_or(false),
+                );
                 let sc_b = badge(app.sc_result.is_some(), app.sc_result.as_ref().map(|s| s.buses.iter().all(|b| b.duty_pass)).unwrap_or(false));
-                let af_b = if app.af_result.is_some() { if stale { ("OUT", p.warn) } else { ("1584", p.accent) } } else { ("N/R", p.text_muted) };
+                let af_b = match &app.af_result {
+                    None => ("N/R", p.text_muted),
+                    Some(_) if stale => ("OUT", p.warn),
+                    Some(af) if af.buses.iter().any(|b| b.in_ieee1584_scope && b.incident_energy_cal_cm2 > 40.0) => ("FAIL", p.danger),
+                    Some(af) if af.buses.iter().any(|b| b.in_ieee1584_scope && b.incident_energy_cal_cm2 > 12.0) => ("WARN", p.warn),
+                    Some(_) => ("PASS", p.ok),
+                };
+                let tcc_b = match &app.tcc_result {
+                    None => ("N/R", p.text_muted),
+                    Some(_) if stale => ("OUT", p.warn),
+                    Some(t) if t.cti_checks.iter().any(|c| c.status == "MISCOORD") => ("FAIL", p.danger),
+                    Some(t) if t.cti_checks.iter().any(|c| c.status == "MARGINAL") => ("WARN", p.warn),
+                    Some(_) => ("PASS", p.ok),
+                };
                 let harm_b = badge(app.harm_result.is_some(), app.harm_result.as_ref().map(|h| h.buses.iter().all(|b| b.compliant)).unwrap_or(false));
                 let gnd_b = badge(app.gnd_result.is_some(), app.gnd_result.as_ref().map(|g| g.overall_safe).unwrap_or(false));
                 let cont_b = badge(app.cont_result.is_some(), app.cont_result.as_ref().map(|c| c.items.iter().all(|i| i.severity == "SECURE")).unwrap_or(false));
@@ -89,11 +109,11 @@ pub fn draw_sidebar(app: &mut RustyPsaApp, ui: &mut Ui) {
                     ("Power Flow", &[
                         (ResultTab::LoadFlow, "Load Flow", lf_b),
                         (ResultTab::Contingency, "N-1 Security", cont_b),
-                        (ResultTab::TimeSeries, "Time Series (24h)", if app.ts_result.is_some() { ("RUN", p.accent) } else { ("N/R", p.text_muted) }),
+                        (ResultTab::TimeSeries, "Time Series (24h)", if app.ts_result.is_some() { if stale { ("OUT", p.warn) } else { ("PASS", p.ok) } } else { ("N/R", p.text_muted) }),
                     ]),
                     ("Faults & Protection", &[
                         (ResultTab::ShortCircuit, "Short Circuit", sc_b),
-                        (ResultTab::Tcc, "TCC / Relay", if app.tcc_result.is_some() { ("RUN", p.accent) } else { ("N/R", p.text_muted) }),
+                        (ResultTab::Tcc, "TCC / Relay", tcc_b),
                     ]),
                     ("Safety", &[
                         (ResultTab::ArcFlash, "Arc Flash (1584)", af_b),

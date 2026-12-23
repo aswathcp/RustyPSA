@@ -244,6 +244,12 @@ pub fn run_load_flow(project: &Project) -> Result<LoadFlowResult, SolverError> {
         }
         let i = index.idx(br.from_bus)?;
         let j = index.idx(br.to_bus)?;
+        // Separate AC and DC networks: do not calculate AC flows/losses on DC branches
+        if project.buses[i].system == rustypsa_core::BusSystem::DC
+            || project.buses[j].system == rustypsa_core::BusSystem::DC
+        {
+            continue;
+        }
         let z = Complex64::new(br.r_pu, br.x_pu);
         if z.norm() < 1e-12 {
             continue;

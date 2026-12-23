@@ -1,10 +1,10 @@
 use num_complex::Complex64;
-use rustypsa_core::{ElementId, Project, ShortCircuitCase, Standard};
+use rustypsa_core::{BusSystem, ElementId, Project, Standard};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     matrix::invert_complex,
-    ybus::{build_sequence_ybus, NetworkIndex, Sequence},
+    ybus::{build_bolted_y1, build_sequence_ybus, bus_c_factor, NetworkIndex, Sequence},
     SolverError,
 };
 
@@ -43,6 +43,33 @@ pub struct ShortCircuitResult {
     pub buses: Vec<BusShortCircuitResult>,
 }
 
+/// Compute bolted 3-phase fault currents (kA) at nominal 1.0 pu without IEC `c`, `K_T`, or `K_G` factors.
+/// Used by IEEE 1584-2018 arc flash calculations.
+pub fn compute_bolted_3ph_faults(project: &Project) -> Result<Vec<f64>, SolverError> {
+    let index = NetworkIndex::build(project)?;
+    let n = index.n;
+    let base_mva = project.settings.base_mva.max(1e-6);
+    let y1 = build_bolted_y1(project, &index)?;
+    let z1 = invert_complex(&y1, n)?;
+    let sqrt3 = 3.0_f64.sqrt();
+
+    let mut out = Vec::with_capacity(n);
+    for (i, bus) in project.buses.iter().enumerate() {
+        if bus.system == BusSystem::DC {
+            out.push(0.0);
+            continue;
+        }
+        let z1_ii = z1[i * n + i];
+        let i_base_ka = base_mva / (sqrt3 * bus.nominal_kv.max(0.001));
+        if z1_ii.norm() > 1e-12 {
+            out.push((1.0 / z1_ii.norm()) * i_base_ka);
+        } else {
+            out.push(0.0);
+        }
+    }
+    Ok(out)
+}
+
 /// Run short-circuit analysis per IEC 60909 (max fault current, c_max factors)
 /// or ANSI/IEEE C37.010 (1.0/1.05 pre-fault voltage, asymmetrical multiplying factor).
 pub fn run_short_circuit(project: &Project) -> Result<ShortCircuitResult, SolverError> {
@@ -65,25 +92,42 @@ pub fn run_short_circuit(project: &Project) -> Result<ShortCircuitResult, Solver
     let mut results = Vec::with_capacity(n);
 
     for (i, bus) in project.buses.iter().enumerate() {
+        if bus.system == BusSystem::DC {
+            let brk_ka = bus.breaker_rating_ka.max(1.0);
+            results.push(BusShortCircuitResult {
+                bus_id: bus.id,
+                bus_name: bus.name.clone(),
+                nominal_kv: bus.nominal_kv,
+                c_factor: 0.0,
+                r_over_x: 0.0,
+                x_over_r: 0.0,
+                kappa: 0.0,
+                ik_3ph_ka: 0.0,
+                ip_3ph_ka: 0.0,
+                ib_ka: 0.0,
+                tau_ms: 0.0,
+                i_dc_ka: 0.0,
+                dc_pct: 0.0,
+                ib_asym_ka: 0.0,
+                sk_3ph_mva: 0.0,
+                ik_slg_ka: 0.0,
+                ik_ll_ka: 0.0,
+                ik_llg_ka: 0.0,
+                z1_pu_mag: 0.0,
+                z0_pu_mag: 0.0,
+                i_base_ka: 0.0,
+                breaker_rating_ka: brk_ka,
+                duty_pct: 0.0,
+                duty_pass: true,
+            });
+            continue;
+        }
         let z1_ii = z1[i * n + i];
         let z2_ii = z2[i * n + i];
         let z0_ii = z0[i * n + i];
 
         let scp = &project.settings.short_circuit;
-        let c_factor = match (project.settings.standard, scp.case) {
-            (Standard::IEC, ShortCircuitCase::Maximum) => {
-                if bus.nominal_kv <= 1.0 {
-                    if scp.lv_tolerance_pct >= 9.0 { 1.10 } else { 1.05 }
-                } else {
-                    1.10
-                }
-            }
-            (Standard::IEC, ShortCircuitCase::Minimum) => {
-                if bus.nominal_kv <= 1.0 { 0.95 } else { 1.00 }
-            }
-            (Standard::IEEE, ShortCircuitCase::Maximum) => 1.05,
-            (Standard::IEEE, ShortCircuitCase::Minimum) => 0.95,
-        };
+        let c_factor = bus_c_factor(project, bus.nominal_kv);
 
         let i_base_ka = base_mva / (sqrt3 * bus.nominal_kv.max(0.001));
         let v_pre = Complex64::new(c_factor, 0.0);
