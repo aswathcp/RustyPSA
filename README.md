@@ -15,7 +15,7 @@
 
 ---
 
-> **⚠️ Safety & Validation Status (v1.6.1)**
+> **⚠️ Safety & Validation Status (v1.7.0)**
 > - **Arc Flash (IEEE 1584-2018):** Powered by the MIT-licensed pure-Rust [`arcflash`](https://crates.io/crates/arcflash) crate (`0.1.1`), verified in CI against **Annex D.1 (4.16 kV VCB)** and **Annex D.2 (480 V VCB)** to `< 0.005 kA`, `< 0.01 J/cm²`, and `< 2 mm`. Printable **NFPA 70E 130.5(H) single-basis labels** require manual **Engineer Review & Sign-Off** (reviewer name/license # + confirmation checkbox) before PDF export.
 > - **Validated core:** Newton-Raphson AC load flow with `Qmin/Qmax` PV→PQ switching, AC/DC separation, **`faer` sparse LU** (`1,000-bus` test `< 1 s`), IEC 60909 `K_T`/`K_G` & zero-sequence vector groups, `Y(h)` harmonic frequency scan, Thevenin `X_th` transient stability, IEC 60364-5-52 cable ampacity tables, and topology-based TCC pairing.
 > - **Screening / Experimental modules:** Secondary modules (Eigenvalues, Grid Code, Planning, Emissions, Lightning, Flicker) are gated behind `View -> Show Experimental / Screening Studies` and excluded from default reports.
@@ -28,11 +28,11 @@ Most commercial Power System Analysis tools (ETAP, SKM, EasyPower) are expensive
 
 Pre-built binaries for **Windows**, **Linux**, and **macOS** (`x86_64` and `arm64`) are published automatically on every release:
 
-👉 **[GitHub Releases (v1.6.1 Latest)](https://github.com/aswathcp/RustyPSA/releases/latest)**
+👉 **[GitHub Releases (v1.7.0 Latest)](https://github.com/aswathcp/RustyPSA/releases/latest)**
 
-- **Windows (`x86_64` & `arm64`):** Download `RustyPSA-windows-<arch>-Setup-v1.6.1.exe` (single-file animated installer, no admin required, OneDrive-safe Desktop/Start Menu shortcuts, `.rpsa` file association) or the portable `.zip`.
-- **macOS (`arm64` & `x86_64`):** Download `RustyPSA-macos-<arch>-v1.6.1.dmg` (open and drag **RustyPSA** into **Applications**) or the `.tar.gz` archive.
-- **Linux (`x86_64` & `arm64`):** Download `RustyPSA-linux-<arch>-v1.6.1.tar.gz`.
+- **Windows (`x86_64` & `arm64`):** Download `RustyPSA-windows-<arch>-Setup-v1.7.0.exe` (single-file animated installer, no admin required, OneDrive-safe Desktop/Start Menu shortcuts, `.rpsa` file association) or the portable `.zip`.
+- **macOS (`arm64` & `x86_64`):** Download `RustyPSA-macos-<arch>-v1.7.0.dmg` (open and drag **RustyPSA** into **Applications**) or the `.tar.gz` archive.
+- **Linux (`x86_64` & `arm64`):** Download `RustyPSA-linux-<arch>-v1.7.0.tar.gz`.
 - **Checksums:** Every release publishes `SHA256SUMS.txt`; the built-in updater verifies installer SHA-256 before launching.
 - **Updates:** Use **`Help -> Check for Updates...`** inside the app for silent, non-blocking update checks with **one-click download & Install & Restart**.
 
@@ -53,7 +53,7 @@ Pre-built binaries for **Windows**, **Linux**, and **macOS** (`x86_64` and `arm6
 - **Short-Circuit Dashboard** & **Arc Flash Dashboard** — dedicated gauges & clickable top-hazard buses.
 - **Solver Cross-Check** (`Newton-Raphson` vs `Gauss-Seidel` parity scatter plot + `ΔV` gap chart).
 
-### 22 Analysis, Design & Planning Modules (v1.6.1)
+### 22 Analysis, Design & Planning Modules (v1.7.0)
 | Category | Modules & Standards |
 |---|---|
 | **Power Flow** | Balanced AC **Newton-Raphson** & **Gauss-Seidel**, **True 3-Phase Phase-Frame (`a-b-c`) Unbalanced Load Flow** (`VUF%`), **N-1 Contingency**, **24-Hour Time Series**, **Optimal Power Flow (OPF)**, **Monte Carlo Probabilistic LF**, **WLS State Estimation** |
@@ -115,7 +115,7 @@ cargo-xwin xwin build --release --target aarch64-pc-windows-msvc -p rustypsa-set
 
 ## Release History
 
-See [CHANGELOG.md](CHANGELOG.md) for full details on every version (`v0.7.0` → `v1.6.1`).
+See [CHANGELOG.md](CHANGELOG.md) for full details on every version (`v0.7.0` → `v1.7.0`).
 
 ## Contributing
 

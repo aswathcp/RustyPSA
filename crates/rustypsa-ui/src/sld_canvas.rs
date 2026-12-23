@@ -113,6 +113,7 @@ pub struct SldCanvas {
     pub animate_flow: bool,
     pub show_grid: bool,
     pub snap_to_grid: bool,
+    pub multi_selected_buses: Vec<ElementId>,
 }
 
 impl SldCanvas {
@@ -128,6 +129,7 @@ impl SldCanvas {
             animate_flow: true,
             show_grid: true,
             snap_to_grid: true,
+            multi_selected_buses: Vec::new(),
         }
     }
 
@@ -318,9 +320,19 @@ impl SldCanvas {
         if resp.dragged() {
             let delta = resp.drag_delta();
             if let Some(bus_id) = self.dragging_bus {
-                if let Some(bus) = project.find_bus_mut(bus_id) {
-                    bus.x += delta.x / self.zoom;
-                    bus.y += delta.y / self.zoom;
+                let dx = delta.x / self.zoom;
+                let dy = delta.y / self.zoom;
+                if self.multi_selected_buses.len() >= 2 && self.multi_selected_buses.contains(&bus_id) {
+                    let ids = self.multi_selected_buses.clone();
+                    for mid in ids {
+                        if let Some(b) = project.find_bus_mut(mid) {
+                            b.x += dx;
+                            b.y += dy;
+                        }
+                    }
+                } else if let Some(bus) = project.find_bus_mut(bus_id) {
+                    bus.x += dx;
+                    bus.y += dy;
                 }
             } else {
                 self.pan += delta;
@@ -343,7 +355,23 @@ impl SldCanvas {
             if let Some(pos) = resp.interact_pointer_pos() {
                 match self.tool {
                     ToolMode::Select => {
-                        *selection = hit_any(pos, project, self.pan, self.zoom);
+                        let shift = ui.input(|i| i.modifiers.shift);
+                        let hit = hit_any(pos, project, self.pan, self.zoom);
+                        if shift {
+                            if let Selection::Bus(bid) = hit {
+                                if let Some(idx) = self.multi_selected_buses.iter().position(|&x| x == bid) {
+                                    self.multi_selected_buses.remove(idx);
+                                } else {
+                                    self.multi_selected_buses.push(bid);
+                                }
+                            }
+                        } else {
+                            self.multi_selected_buses.clear();
+                            if let Selection::Bus(bid) = hit {
+                                self.multi_selected_buses.push(bid);
+                            }
+                        }
+                        *selection = hit;
                     }
                     ToolMode::AddBus => {
                         let (mut wx, mut wy) = to_world(pos, self.pan, self.zoom);
@@ -693,7 +721,7 @@ impl SldCanvas {
         // Draw Buses
         for b in &project.buses {
             let bp = to_screen(b.x, b.y, self.pan, self.zoom);
-            let is_sel = *selection == Selection::Bus(b.id);
+            let is_sel = *selection == Selection::Bus(b.id) || self.multi_selected_buses.contains(&b.id);
             let is_pending = self.pending_from_bus == Some(b.id);
             let is_isolated = project.buses.len() > 1 && !connected_ids.contains(&b.id);
             let bw = 104.0_f32 * self.zoom;

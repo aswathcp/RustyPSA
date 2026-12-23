@@ -161,6 +161,37 @@ pub fn draw_sidebar(app: &mut RustyPsaApp, ui: &mut Ui) {
                     }
                     ui.add_space(2.0);
                 }
+
+                // 1.9 / View menu: Experimental & Screening studies group shown when toggled ON
+                if app.show_experimental_studies {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new("Experimental / Screening").size(9.5).strong().color(p.warn));
+                    let exp_items: &[(ResultTab, &str)] = &[
+                        (ResultTab::PvCurve, "P-V Curve"),
+                        (ResultTab::Opf, "OPF Dispatch"),
+                        (ResultTab::Eigenvalue, "Eigenvalues"),
+                        (ResultTab::GridCode, "Grid Code (SCR)"),
+                        (ResultTab::Planning, "Planning"),
+                        (ResultTab::Design, "21 / CT / Filter"),
+                        (ResultTab::DcPqRel, "DC / PQ / Rel"),
+                        (ResultTab::Advanced, "WLS / MC / UFLS"),
+                        (ResultTab::V1Extras, "87T / CO₂"),
+                    ];
+                    for &(tab, label) in exp_items {
+                        let active = app.active_tab == tab;
+                        ui.horizontal(|ui| {
+                            let btn = egui::Button::new(
+                                RichText::new(label).small().color(if active { p.accent_text } else { p.text_muted }),
+                            )
+                            .fill(if active { p.accent } else { Color32::TRANSPARENT })
+                            .min_size(Vec2::new(115.0, 18.0));
+                            if ui.add(btn).clicked() {
+                                app.active_tab = tab;
+                            }
+                            ui.label(RichText::new("EXP").size(8.5).strong().color(p.warn));
+                        });
+                    }
+                }
             });
 
         ui.separator();

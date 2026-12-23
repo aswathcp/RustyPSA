@@ -6,6 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [1.7.0] - 2026-12-23
+
+### Fixed
+- **All `View` Menu Options Working** — wired `Show Experimental / Screening Studies` to display an `Experimental / Screening` group in the left sidebar (`EXP` badge), fixed `Auto Layout (HV -> MV -> LV)` to wrap tiers into tidy 6-bus rows (`340 × 230` spacing), and wired `Align Buses Horizontally / Vertically` to align **multi-selected** buses cleanly.
+- **Cross-Platform Semver Auto-Updater & Startup Banner** — replaced string equality with strict numeric semver comparison (`is_version_newer`) so older GitHub releases (e.g., `v1.5.2`) never show as updates to newer builds. Added unified JSON + arch-specific matching on Windows/macOS/Linux and an automatic non-blocking startup check with an **`Update Now` / `Later`** confirmation banner.
+- **Windows CI (`test (windows-latest)`)** — gated `rustypsa-setup` `include_bytes!` behind `cfg(has_embedded_app_exe)` emitted by `build.rs` when `rustypsa.exe` exists, so `cargo test --workspace` passes standalone on Windows.
+- **SLD Canvas Declutter** — moved bus labels above and compact result pills below each bus bar, scaled label/pill fonts with zoom, shortened zoomed-out labels, hid noisy secondary sub-labels when `zoom < 0.62`, and widened IEEE 30-bus (`340 × 230`) & Industrial Plant spacing.
+
+### Added
+- **Multi-Select, Multi-Move & Copy/Paste (1.7)** — `Shift+Click` toggles buses in `multi_selected_buses`, `Ctrl+A` selects all buses, dragging moves all selected buses together, and `Ctrl+C` / `Ctrl+V` copies and pastes buses (with Undo snapshot).
+- **UI Polish & Per-Study Dashboards** — removed duplicate `STUDIES` heading, restored IEEE/IEC vector-icon tool cards above the diagram, added a unified KPI dashboard strip for every active study, and included all computed studies in PDF/Excel reports.
+- **Legacy `.rpsa` Migration Test (3.6)** — verifies older project JSON omitting newer `#[serde(default)]` fields loads cleanly.
+
+---
+
 ## [1.6.1] - 2026-12-23
 
 ### Fixed

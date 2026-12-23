@@ -219,6 +219,7 @@ pub struct RustyPsaApp {
     pub update_state: std::sync::Arc<std::sync::Mutex<UpdateStatus>>,
     pub auto_update_checked: bool,
     pub update_banner_dismissed: bool,
+    pub clipboard_bus: Option<rustypsa_core::Bus>,
     pub confirm_close_open: bool,
     pub results_stale: bool,
     pub running_analyses: bool,
@@ -414,6 +415,7 @@ impl RustyPsaApp {
             update_state: std::sync::Arc::new(std::sync::Mutex::new(UpdateStatus::Idle)),
             auto_update_checked: false,
             update_banner_dismissed: false,
+            clipboard_bus: None,
             confirm_close_open: false,
             results_stale: false,
             running_analyses: false,
@@ -564,12 +566,19 @@ impl RustyPsaApp {
             else if b.nominal_kv >= 1.0 { mv.push(i); }
             else { lv.push(i); }
         }
-        for (indices, y) in [(hv, -260.0_f32), (mv, 0.0_f32), (lv, 260.0_f32)] {
-            let count = indices.len() as f32;
-            for (k, idx) in indices.into_iter().enumerate() {
-                self.project.buses[idx].x = (k as f32 - (count - 1.0) * 0.5) * 440.0;
-                self.project.buses[idx].y = y;
+        let mut cursor_y = -320.0_f32;
+        let max_per_row = 6_usize;
+        for indices in [hv, mv, lv] {
+            if indices.is_empty() { continue; }
+            for chunk in indices.chunks(max_per_row) {
+                let count = chunk.len() as f32;
+                for (k, &idx) in chunk.iter().enumerate() {
+                    self.project.buses[idx].x = (k as f32 - (count - 1.0) * 0.5) * 340.0;
+                    self.project.buses[idx].y = cursor_y;
+                }
+                cursor_y += 230.0;
             }
+            cursor_y += 60.0;
         }
         self.request_fit = true;
         self.log("Applied automatic voltage-tier layout (HV -> MV -> LV).");
@@ -1240,15 +1249,60 @@ impl RustyPsaApp {
     }
 
     pub fn align_buses_horizontal(&mut self) {
-        // Only align when multiple buses are explicitly selected; never flatten the entire diagram.
-        if self.project.buses.len() < 2 { return; }
-        self.log("Align skipped: select 2 or more buses to align (multi-select coming in 1.7).");
+        let targets: Vec<u64> = self.canvas.multi_selected_buses.clone();
+        if targets.len() >= 2 {
+            self.push_undo();
+            let ys: Vec<f32> = targets.iter().filter_map(|id| self.project.find_bus(*id).map(|b| b.y)).collect();
+            if ys.is_empty() { return; }
+            let avg_y = (ys.iter().sum::<f32>() / ys.len() as f32 / 20.0).round() * 20.0;
+            for id in targets {
+                if let Some(b) = self.project.find_bus_mut(id) { b.y = avg_y; }
+            }
+            self.log(format!("Aligned {} selected buses horizontally.", ys.len()));
+        } else {
+            self.log("Align: Shift+Click 2+ buses (or Ctrl+A) to align horizontally.");
+        }
     }
 
     pub fn align_buses_vertical(&mut self) {
-        // Only align when multiple buses are explicitly selected; never flatten the entire diagram.
-        if self.project.buses.len() < 2 { return; }
-        self.log("Align skipped: select 2 or more buses to align (multi-select coming in 1.7).");
+        let targets: Vec<u64> = self.canvas.multi_selected_buses.clone();
+        if targets.len() >= 2 {
+            self.push_undo();
+            let xs: Vec<f32> = targets.iter().filter_map(|id| self.project.find_bus(*id).map(|b| b.x)).collect();
+            if xs.is_empty() { return; }
+            let avg_x = (xs.iter().sum::<f32>() / xs.len() as f32 / 20.0).round() * 20.0;
+            for id in targets {
+                if let Some(b) = self.project.find_bus_mut(id) { b.x = avg_x; }
+            }
+            self.log(format!("Aligned {} selected buses vertically.", xs.len()));
+        } else {
+            self.log("Align: Shift+Click 2+ buses (or Ctrl+A) to align vertically.");
+        }
+    }
+
+    pub fn copy_selection(&mut self) {
+        if let Selection::Bus(id) = self.selection {
+            if let Some(b) = self.project.find_bus(id) {
+                self.clipboard_bus = Some(b.clone());
+                self.log(format!("Copied bus '{}' (Ctrl+V to paste).", b.name));
+            }
+        }
+    }
+
+    pub fn paste_clipboard(&mut self) {
+        if let Some(src) = self.clipboard_bus.clone() {
+            self.push_undo();
+            let new_id = self.project.add_bus(format!("{} (Copy)", src.name), src.nominal_kv, src.bus_type, src.x + 80.0, src.y + 80.0);
+            if let Some(nb) = self.project.find_bus_mut(new_id) {
+                nb.system = src.system;
+                nb.v_set_pu = src.v_set_pu;
+                nb.shunt_b_mvar = src.shunt_b_mvar;
+                nb.breaker_rating_ka = src.breaker_rating_ka;
+            }
+            self.selection = Selection::Bus(new_id);
+            self.results_stale = true;
+            self.log("Pasted bus copy.");
+        }
     }
 
     pub fn delete_selection(&mut self) {
@@ -1280,6 +1334,12 @@ impl eframe::App for RustyPsaApp {
         if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Z)) { self.undo(); }
         if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Y)) { self.redo(); }
         if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::S)) { self.save_project(ctx, false); }
+        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::C)) && !ctx.wants_keyboard_input() { self.copy_selection(); }
+        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::V)) && !ctx.wants_keyboard_input() { self.paste_clipboard(); }
+        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::A)) && !ctx.wants_keyboard_input() {
+            self.canvas.multi_selected_buses = self.project.buses.iter().map(|b| b.id).collect();
+            self.log(format!("Selected all {} buses.", self.canvas.multi_selected_buses.len()));
+        }
         if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::D)) && !ctx.wants_keyboard_input() { self.duplicate_selection(); }
         if ctx.input(|i| i.key_pressed(egui::Key::Delete)) && !ctx.wants_keyboard_input() { self.delete_selection(); }
 
