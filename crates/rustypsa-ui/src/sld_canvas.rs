@@ -114,6 +114,8 @@ pub struct SldCanvas {
     pub show_grid: bool,
     pub snap_to_grid: bool,
     pub multi_selected_buses: Vec<ElementId>,
+    pub box_select_start: Option<Pos2>,
+    pub box_select_current: Option<Pos2>,
 }
 
 impl SldCanvas {
@@ -130,6 +132,8 @@ impl SldCanvas {
             show_grid: true,
             snap_to_grid: true,
             multi_selected_buses: Vec::new(),
+            box_select_start: None,
+            box_select_current: None,
         }
     }
 
@@ -313,6 +317,9 @@ impl SldCanvas {
                     self.dragging_bus = hit_bus(pos, project, self.pan, self.zoom);
                     if let Some(id) = self.dragging_bus {
                         *selection = Selection::Bus(id);
+                    } else if ui.input(|i| i.modifiers.shift) {
+                        self.box_select_start = Some(pos);
+                        self.box_select_current = Some(pos);
                     }
                 }
             }
@@ -334,11 +341,25 @@ impl SldCanvas {
                     bus.x += dx;
                     bus.y += dy;
                 }
+            } else if self.box_select_start.is_some() {
+                self.box_select_current = pointer_pos;
             } else {
                 self.pan += delta;
             }
         }
         if resp.drag_stopped() {
+            if let (Some(a), Some(b)) = (self.box_select_start.take(), self.box_select_current.take()) {
+                let sel_rect = Rect::from_two_pos(a, b);
+                self.multi_selected_buses = project
+                    .buses
+                    .iter()
+                    .filter(|bus| sel_rect.contains(to_screen(bus.x, bus.y, self.pan, self.zoom)))
+                    .map(|bus| bus.id)
+                    .collect();
+                if let Some(&first) = self.multi_selected_buses.first() {
+                    *selection = Selection::Bus(first);
+                }
+            }
             if let Some(bus_id) = self.dragging_bus {
                 if self.snap_to_grid {
                     if let Some(bus) = project.find_bus_mut(bus_id) {
@@ -838,6 +859,12 @@ impl SldCanvas {
             }
         }
 
+        // Selection box overlay (Shift+Drag on empty canvas)
+        if let (Some(a), Some(b)) = (self.box_select_start, self.box_select_current) {
+            let r = Rect::from_two_pos(a, b);
+            painter.rect_filled(r, 2.0_f32, Color32::from_rgba_unmultiplied(56, 189, 248, 35));
+            painter.rect_stroke(r, 2.0_f32, Stroke::new(1.5_f32, palette.accent), egui::StrokeKind::Inside);
+        }
         // Empty-canvas helper text for new blank projects
         if project.buses.is_empty() {
             painter.text(

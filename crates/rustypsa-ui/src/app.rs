@@ -220,6 +220,7 @@ pub struct RustyPsaApp {
     pub auto_update_checked: bool,
     pub update_banner_dismissed: bool,
     pub clipboard_bus: Option<rustypsa_core::Bus>,
+    pub needs_async_rerun: bool,
     pub confirm_close_open: bool,
     pub results_stale: bool,
     pub running_analyses: bool,
@@ -416,6 +417,7 @@ impl RustyPsaApp {
             auto_update_checked: false,
             update_banner_dismissed: false,
             clipboard_bus: None,
+            needs_async_rerun: false,
             confirm_close_open: false,
             results_stale: false,
             running_analyses: false,
@@ -449,7 +451,8 @@ impl RustyPsaApp {
             self.project = prev;
             self.selection = Selection::None;
             self.dirty = true;
-            self.run_all_analyses();
+            self.results_stale = true;
+            self.needs_async_rerun = true;
         }
     }
 
@@ -459,7 +462,8 @@ impl RustyPsaApp {
             self.project = next;
             self.selection = Selection::None;
             self.dirty = true;
-            self.run_all_analyses();
+            self.results_stale = true;
+            self.needs_async_rerun = true;
         }
     }
 
@@ -1316,13 +1320,18 @@ impl RustyPsaApp {
             Selection::None => return,
         }
         self.selection = Selection::None;
-        self.run_all_analyses();
+        self.results_stale = true;
+        self.needs_async_rerun = true;
     }
 }
 
 impl eframe::App for RustyPsaApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_background_analyses();
+        if self.needs_async_rerun && !self.running_analyses {
+            self.needs_async_rerun = false;
+            self.start_analyses_async(ctx);
+        }
         let p = self.theme.palette();
 
         // Automatically check for updates once on startup (non-blocking, silent if up to date or offline)

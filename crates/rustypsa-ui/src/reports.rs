@@ -884,7 +884,15 @@ pub fn export_arc_flash_labels_pdf(
                 format!("Arc Flash Boundary:   {:.0} mm ({:.2} m)", b.arc_flash_boundary_mm, b.arc_flash_boundary_mm / 1000.0),
                 format!("Arcing Current Iarc:  {:.2} kA (min {:.2} kA)", b.i_arc_ka, b.i_arc_min_ka),
                 format!("Bolted Fault Ibf:     {:.2} kA", b.i_bf_ka),
-                format!("Clearing Time t_arc:  {:.3} s (user input)", b.arcing_time_s),
+                format!(
+                    "Clearing Time t_arc:  {:.3} s [{}]",
+                    b.arcing_time_s,
+                    if b.clearing_time_source.is_empty() {
+                        "MANUAL"
+                    } else {
+                        b.clearing_time_source.as_str()
+                    }
+                ),
                 format!("Electrode Config:     {:?}", b.electrode_config),
             ];
             for line in details {
