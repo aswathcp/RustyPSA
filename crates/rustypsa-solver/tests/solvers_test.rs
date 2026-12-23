@@ -1083,3 +1083,59 @@ fn three_winding_star_and_equal_area_criterion() {
     let exp_deg = exp_cos.acos().to_degrees();
     assert!((d_cr - exp_deg).abs() < 1e-4, "EAC d_cr={d_cr:.3} vs expected {exp_deg:.3}");
 }
+
+#[test]
+fn solar_battery_converter_and_opf_cost_curves() {
+    use rustypsa_core::{BatteryEss, BusSystem, BusType, Converter, ConverterKind, Generator, Load, Project, SolarPv};
+
+    let mut p = Project::new("DER + OPF", "3.3/3.5 structs + OPF cost");
+    let b_ac = p.add_bus("AC 11kV", 11.0, BusType::Slack, 0.0, 0.0);
+    let b_dc = p.add_bus("DC 110V", 0.11, BusType::PQ, 0.0, 0.0);
+    p.buses[1].system = BusSystem::DC;
+
+    let g1 = p.alloc_id();
+    let mut gen_exp = Generator::new(g1, "G-Expensive", b_ac, 5.0, 20.0, 1.0);
+    gen_exp.cost_usd_per_mwh = Some(120.0);
+    p.generators.push(gen_exp);
+
+    let g2 = p.alloc_id();
+    let mut gen_cheap = Generator::new(g2, "G-Cheap", b_ac, 5.0, 20.0, 1.0);
+    gen_cheap.cost_usd_per_mwh = Some(30.0);
+    p.generators.push(gen_cheap);
+
+    let lid = p.alloc_id();
+    p.loads.push(Load::new(lid, "L1", b_ac, 10.0, 2.0));
+
+    let pvid = p.alloc_id();
+    p.solar_pvs.push(SolarPv {
+        id: pvid, name: "PV-1".into(), bus_id: b_ac,
+        p_rated_mw: 2.0, p_set_mw: 1.5, q_set_mvar: 0.0,
+        inverter_kva: 2200.0, power_factor: 1.0, in_service: true,
+    });
+    let batid = p.alloc_id();
+    p.batteries.push(BatteryEss {
+        id: batid, name: "BESS-1".into(), bus_id: b_dc,
+        p_rated_mw: 1.0, energy_mwh: 4.0, soc_pct: 80.0,
+        roundtrip_eff: 0.88, in_service: true,
+    });
+    let cvid = p.alloc_id();
+    p.converters.push(Converter {
+        id: cvid, name: "RECT-1".into(), kind: ConverterKind::Rectifier,
+        from_bus: b_ac, to_bus: b_dc, rated_mw: 0.5,
+        efficiency: 0.96, v_dc_set_pu: 1.0, in_service: true,
+    });
+
+    // OPF must dispatch G-Cheap ($30/MWh) first to cover all 10 MW load
+    let opf = rustypsa_solver::run_opf(&p);
+    assert_eq!(opf.dispatches[0].gen_name, "G-Cheap");
+    assert!((opf.dispatches[0].optimal_p_mw - 10.0).abs() < 1e-2);
+    assert!((opf.dispatches[0].cost_usd_per_mwh - 30.0).abs() < 1e-6);
+
+    // Round-trip preserves all dedicated DER & converter collections
+    let json = p.to_rpsa_json().expect("serialize");
+    let rt = Project::from_json_str(&json).expect("deserialize");
+    assert_eq!(rt.solar_pvs.len(), 1);
+    assert_eq!(rt.batteries.len(), 1);
+    assert_eq!(rt.converters.len(), 1);
+    assert_eq!(rt.converters[0].kind, ConverterKind::Rectifier);
+}

@@ -670,6 +670,9 @@ pub struct Generator {
     pub in_service: bool,
     pub is_utility_grid: bool,
     pub sc_mva: f64,
+    /// Optional marginal generation cost ($/MWh) for economic dispatch / OPF.
+    #[serde(default)]
+    pub cost_usd_per_mwh: Option<f64>,
 }
 
 impl Generator {
@@ -698,6 +701,7 @@ impl Generator {
             in_service: true,
             is_utility_grid: false,
             sc_mva: 0.0,
+            cost_usd_per_mwh: None,
         }
     }
 
@@ -726,8 +730,59 @@ impl Generator {
             in_service: true,
             is_utility_grid: true,
             sc_mva,
+            cost_usd_per_mwh: None,
         }
     }
+}
+
+/// Dedicated inverter-based Solar PV plant / array element (3.3).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SolarPv {
+    pub id: ElementId,
+    pub name: String,
+    pub bus_id: ElementId,
+    pub p_rated_mw: f64,
+    pub p_set_mw: f64,
+    pub q_set_mvar: f64,
+    pub inverter_kva: f64,
+    pub power_factor: f64,
+    pub in_service: bool,
+}
+
+/// Dedicated Battery Energy Storage System (BESS) element (3.3 / 3.5).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatteryEss {
+    pub id: ElementId,
+    pub name: String,
+    pub bus_id: ElementId,
+    pub p_rated_mw: f64,
+    pub energy_mwh: f64,
+    pub soc_pct: f64,
+    pub roundtrip_eff: f64,
+    pub in_service: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum ConverterKind {
+    #[default]
+    Rectifier,
+    BatteryCharger,
+    Inverter,
+    DcDc,
+}
+
+/// Dedicated AC/DC or DC/DC power converter element (3.3 / 3.5).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Converter {
+    pub id: ElementId,
+    pub name: String,
+    pub kind: ConverterKind,
+    pub from_bus: ElementId,
+    pub to_bus: ElementId,
+    pub rated_mw: f64,
+    pub efficiency: f64,
+    pub v_dc_set_pu: f64,
+    pub in_service: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -894,6 +949,12 @@ pub struct Project {
     pub motors: Vec<Motor>,
     #[serde(default)]
     pub relays: Vec<ProtectiveDevice>,
+    #[serde(default)]
+    pub solar_pvs: Vec<SolarPv>,
+    #[serde(default)]
+    pub batteries: Vec<BatteryEss>,
+    #[serde(default)]
+    pub converters: Vec<Converter>,
     next_id: ElementId,
 }
 
@@ -910,6 +971,9 @@ impl Project {
             loads: Vec::new(),
             motors: Vec::new(),
             relays: Vec::new(),
+            solar_pvs: Vec::new(),
+            batteries: Vec::new(),
+            converters: Vec::new(),
             next_id: 1,
         }
     }
@@ -996,6 +1060,9 @@ impl Project {
         self.loads.retain(|l| l.bus_id != bus_id);
         self.motors.retain(|m| m.bus_id != bus_id);
         self.relays.retain(|r| r.bus_id != bus_id);
+        self.solar_pvs.retain(|s| s.bus_id != bus_id);
+        self.batteries.retain(|b| b.bus_id != bus_id);
+        self.converters.retain(|c| c.from_bus != bus_id && c.to_bus != bus_id);
     }
 
     pub fn remove_branch(&mut self, id: ElementId) {
@@ -1087,6 +1154,9 @@ impl Project {
         for l in &self.loads { max_id = max_id.max(l.id); }
         for m in &self.motors { max_id = max_id.max(m.id); }
         for r in &self.relays { max_id = max_id.max(r.id); }
+        for s in &self.solar_pvs { max_id = max_id.max(s.id); }
+        for b in &self.batteries { max_id = max_id.max(b.id); }
+        for c in &self.converters { max_id = max_id.max(c.id); }
         if self.next_id <= max_id {
             self.next_id = max_id + 1;
         }

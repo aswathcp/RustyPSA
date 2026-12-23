@@ -36,7 +36,9 @@ pub fn run_opf(project: &Project) -> OpfResult {
         .enumerate()
         .filter(|(_, g)| g.in_service)
         .map(|(idx, g)| {
-            let cost = if g.is_utility_grid { 68.0 } else { 42.0 + (idx as f64 * 9.5) };
+            let cost = g.cost_usd_per_mwh.unwrap_or_else(|| {
+                if g.is_utility_grid { 68.0 } else { 42.0 + (idx as f64 * 9.5) }
+            });
             let p_max = (g.s_rated_mva * 0.92).max(0.0);
             (g, cost, p_max)
         })
