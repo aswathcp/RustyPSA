@@ -1339,3 +1339,34 @@ fn iec_60909_multi_voltage_radial_benchmark() {
     let exp_ik3 = (1.05 * 100.0) / (sqrt3 * 0.4 * z3_tot.norm());
     assert!((sc.buses[2].ik_3ph_ka - exp_ik3).abs() < 0.05, "0.4kV Ik''={:.3} vs {exp_ik3:.3}", sc.buses[2].ik_3ph_ka);
 }
+
+#[test]
+fn csv_import_and_motor_runup_ode() {
+    let csv = "\
+kind,name,from,to,kv_or_mva,p_or_r,q_or_x
+bus,Grid,slack,,11,0,0
+bus,Load,pq,,11,0,0
+grid,Util,Grid,,500,0,0
+line,F1,Grid,Load,20,0.01,0.04
+load,L1,Load,,0,4.0,1.5
+";
+    let proj = rustypsa_core::import_spreadsheet_csv("CSV Plant", csv).expect("parse CSV");
+    assert_eq!(proj.buses.len(), 2);
+    assert_eq!(proj.branches.len(), 1);
+    let lf = run_load_flow(&proj).expect("LF converges");
+    assert!(lf.converged);
+    assert!((lf.total_load_mw - 4.0).abs() < 1e-3);
+
+    // RK4 motor run-up ODE: realistic induction motor (r2=0.04, x2=0.18);
+    // doubling inertia H must double acceleration time.
+    let t1 = rustypsa_solver::simulate_motor_runup_ode(0.02, 0.08, 0.04, 0.18, 0.4, 2.0);
+    let t2 = rustypsa_solver::simulate_motor_runup_ode(0.02, 0.08, 0.04, 0.18, 0.4, 4.0);
+    assert!(!t1.stalled && !t2.stalled, "Realistic motor must accelerate to rated speed");
+    let ratio = t2.accel_time_s / t1.accel_time_s;
+    assert!(
+        (ratio - 2.0).abs() < 0.1,
+        "Doubling inertia H must ~double run-up time (ratio={ratio:.2}, t1={:.2}s, t2={:.2}s)",
+        t1.accel_time_s,
+        t2.accel_time_s
+    );
+}

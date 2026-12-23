@@ -133,3 +133,78 @@ pub fn run_motor_starting(project: &Project) -> Result<MotorStartingResult, Solv
 
     Ok(MotorStartingResult { motors: items })
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MotorRunupResult {
+    pub accel_time_s: f64,
+    pub min_voltage_pu: f64,
+    pub stalled: bool,
+    pub curve: Vec<MotorCurvePoint>,
+}
+
+/// Real RK4 dynamic induction-motor run-up ODE:
+/// `ds/dt = (T_load(s) - T_e(s, V)) / (2 * H)` with speed-dependent terminal voltage `V(s)`
+/// computed from the Thevenin voltage divider against rotor equivalent impedance `R2/s + j*X2`.
+pub fn simulate_motor_runup_ode(
+    z_th_re: f64,
+    z_th_im: f64,
+    r2_pu: f64,
+    x2_pu: f64,
+    t_load_rated: f64,
+    inertia_h_s: f64,
+) -> MotorRunupResult {
+    let h = inertia_h_s.max(0.1);
+    let dt = 0.02;
+    let max_t = 30.0;
+    let steps = (max_t / dt) as usize;
+    let z_th = Complex64::new(z_th_re.max(0.0), z_th_im.max(1e-4));
+
+    let eval = |slip: f64| -> (f64, f64, f64) {
+        let s = slip.clamp(0.01, 1.0);
+        let z_m = Complex64::new(r2_pu / s, x2_pu.max(1e-3));
+        let i_m = Complex64::new(1.0, 0.0) / (z_th + z_m);
+        let v_m = (i_m * z_m).norm().clamp(0.0, 1.2);
+        let t_e = i_m.norm_sqr() * (r2_pu / s);
+        let speed = 1.0 - s;
+        // Quadratic fan/pump load torque characteristic: T_L(w) = T_0 + (T_rated - T_0) * w^2
+        let t_l = t_load_rated * (0.2 + 0.8 * speed * speed);
+        ((t_l - t_e) / (2.0 * h), v_m, i_m.norm())
+    };
+
+    let mut s = 1.0_f64;
+    let mut min_v = 1.0_f64;
+    let mut accel_time_s = max_t;
+    let mut stalled = true;
+    let mut curve = Vec::with_capacity(100);
+
+    for k in 0..=steps {
+        let t = k as f64 * dt;
+        let (_ds, v_m, i_pu) = eval(s);
+        min_v = min_v.min(v_m);
+        if k % 5 == 0 {
+            curve.push(MotorCurvePoint {
+                time_s: t,
+                speed_pct: ((1.0 - s) * 100.0).clamp(0.0, 100.0),
+                voltage_pu: v_m,
+                current_pu: i_pu,
+            });
+        }
+        if s <= 0.05 {
+            accel_time_s = t;
+            stalled = false;
+            break;
+        }
+        let k1 = eval(s).0;
+        let k2 = eval(s + 0.5 * dt * k1).0;
+        let k3 = eval(s + 0.5 * dt * k2).0;
+        let k4 = eval(s + dt * k3).0;
+        s = (s + (dt / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4)).clamp(0.01, 1.0);
+    }
+
+    MotorRunupResult {
+        accel_time_s,
+        min_voltage_pu: min_v,
+        stalled,
+        curve,
+    }
+}
