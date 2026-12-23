@@ -44,6 +44,14 @@ fn ieee_14_bus_converges_cleanly() {
 #[test]
 fn ieee_30_bus_converges_cleanly() {
     let p = preset_ieee_30_bus();
+    // Verify reference off-nominal transformer taps and shunt capacitors (case_ieee30)
+    assert!(p.branches.iter().any(|b| b.name == "T6-9" && (b.tap_ratio - 0.978).abs() < 1e-4));
+    assert!(p.branches.iter().any(|b| b.name == "T6-10" && (b.tap_ratio - 0.969).abs() < 1e-4));
+    assert!(p.branches.iter().any(|b| b.name == "T4-12" && (b.tap_ratio - 0.932).abs() < 1e-4));
+    assert!(p.branches.iter().any(|b| b.name == "T28-27" && (b.tap_ratio - 0.968).abs() < 1e-4));
+    assert!(p.buses.iter().any(|b| b.name == "Bus 10" && (b.shunt_b_mvar - 19.0).abs() < 1e-4));
+    assert!(p.buses.iter().any(|b| b.name == "Bus 24" && (b.shunt_b_mvar - 4.3).abs() < 1e-4));
+
     let lf = run_load_flow(&p).expect("IEEE 30-bus load flow");
     assert!(lf.converged, "IEEE 30-bus NR did not converge");
     assert_eq!(lf.buses.len(), 30);
@@ -243,10 +251,22 @@ fn phase2_regression_tests() {
     assert!((dp.branches[0].r_pu - 0.55785).abs() < 0.01);
 
     // 3. Equipment library physical unit conversion (ohm/km -> pu on target kV)
+    // At 11 kV vs 0.4 kV, Z_base ratio is (11 / 0.4)^2 = 756.25 exact.
     let cable = &rustypsa_core::CABLE_LIBRARY[4]; // Cu XLPE 3x240 mm2
     let r_11kv = cable.r_pu(1.0, 11.0, 100.0);
     let r_04kv = cable.r_pu(1.0, 0.4, 100.0);
-    assert!(r_04kv > r_11kv * 700.0, "0.4 kV pu resistance must scale by (11/0.4)^2 = 756.25x");
+    let x_11kv = cable.x_pu(1.0, 11.0, 100.0);
+    let x_04kv = cable.x_pu(1.0, 0.4, 100.0);
+    assert!(
+        ((r_04kv / r_11kv) - 756.25).abs() < 1e-6,
+        "0.4 kV pu resistance must scale by (11/0.4)^2 = 756.25x, got {}",
+        r_04kv / r_11kv
+    );
+    assert!(
+        ((x_04kv / x_11kv) - 756.25).abs() < 1e-6,
+        "0.4 kV pu reactance must scale by (11/0.4)^2 = 756.25x, got {}",
+        x_04kv / x_11kv
+    );
 
     // 4. Time series must NOT invent PV/BESS output on IEEE 14-bus (no solar/battery in model)
     let p14 = preset_ieee_14_bus();

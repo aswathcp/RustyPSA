@@ -356,6 +356,12 @@ pub fn preset_ieee_30_bus() -> Project {
         let id = p.add_bus(format!("Bus {i}"), kv, bt, x, y);
         if let Some(b) = p.find_bus_mut(id) {
             b.v_set_pu = vset;
+            // IEEE 30-bus reference shunt capacitor banks (MATPOWER / pandapower case_ieee30)
+            b.shunt_b_mvar = match i {
+                10 => 19.0,
+                24 => 4.3,
+                _ => 0.0,
+            };
         }
         ids.push(id);
     }

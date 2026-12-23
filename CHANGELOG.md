@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [1.5.1] - 2026-12-23
+
+### Fixed & Improved
+- **IEEE 30-Bus Reference Shunt Capacitors** — added Bus 10 (`19.0 Mvar`) and Bus 24 (`4.3 Mvar`) shunt susceptance (`shunt_b_mvar`) matching MATPOWER/pandapower `case_ieee30` alongside the existing off-nominal transformer taps.
+- **Tightened Regression Tests** — verified exact `(11 / 0.4)^2 = 756.25x` cable `r_pu`/`x_pu` scaling in `library.rs`, IEEE 30-bus taps and shunt capacitors, and full Excel (`.xlsx` OOXML archive header & size) and PDF (`%PDF-1.4` header, `xref`, `%%EOF`) report exports including sections 16–19.
+- **Multi-Architecture Desktop Release Matrix** — expanded `.github/workflows/release.yml` and `dist-workspace.toml` to build x86_64 and ARM64 binaries across Windows (`x86_64-pc-windows-msvc`, `aarch64-pc-windows-msvc`), Linux (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`), and macOS (`aarch64-apple-darwin`, `x86_64-apple-darwin`), with arch-specific Windows installer names and updated fallback tag.
+
+---
+
 ## [1.5.0] - 2026-12-22
 
 ### Added (100% of Improvement Plan Phases 1–5 Complete)

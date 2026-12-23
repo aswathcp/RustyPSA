@@ -958,13 +958,17 @@ mod tests {
         let eigen = run_eigenvalue(&p);
         let gc = run_grid_code(&p, Some(&sc));
         let plan = run_planning(&p, Some(&lf), Some(&sc));
+        let design = rustypsa_solver::run_design_ext(&p, Some(&lf), Some(&sc));
+        let dc_pq_rel = rustypsa_solver::run_dc_pq_rel(&p, Some(&lf));
+        let advanced = rustypsa_solver::run_advanced(&p, Some(&lf));
+        let v1_extras = rustypsa_solver::run_v1_extras(&p, Some(&lf));
 
         let bundle = ReportBundle {
             project: &p, health: Some(&health), lf: Some(&lf), sc: Some(&sc), af: Some(&af),
             ms: Some(&ms), cs: Some(&cs), harm: Some(&harm), tcc: Some(&tcc), stab: Some(&stab),
             gnd: Some(&gnd), cont: Some(&cont), ts: Some(&ts), pv: Some(&pv), opf: Some(&opf),
             eigen: Some(&eigen), gc: Some(&gc), plan: Some(&plan),
-            design: None, dc_pq_rel: None, advanced: None, v1_extras: None,
+            design: Some(&design), dc_pq_rel: Some(&dc_pq_rel), advanced: Some(&advanced), v1_extras: Some(&v1_extras),
         };
 
         let tmp = std::env::temp_dir();
@@ -972,8 +976,13 @@ mod tests {
         let pdf_path = tmp.join("rustypsa_v040_test.pdf");
         export_excel(&xlsx_path, &bundle).expect("Excel export failed");
         export_pdf(&pdf_path, &bundle).expect("PDF export failed");
+        let xlsx = std::fs::read(&xlsx_path).unwrap();
+        assert!(xlsx.len() > 2000, "Excel workbook unexpectedly small: {} bytes", xlsx.len());
+        assert_eq!(&xlsx[..4], b"PK\x03\x04", "Excel output must be a valid OOXML ZIP archive");
         let pdf = std::fs::read(&pdf_path).unwrap();
         let txt = String::from_utf8_lossy(&pdf);
+        assert!(txt.starts_with("%PDF-1.4"), "PDF header missing");
+        assert!(txt.contains("\nxref\n") && txt.trim_end().ends_with("%%EOF"), "PDF trailer/xref missing");
         assert!(txt.contains("Single-Line Diagram"));
         assert!(txt.contains("Overall Network Health"));
         assert!(txt.contains("Arc Flash Incident Energy"));

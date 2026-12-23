@@ -18,16 +18,33 @@ jobs:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             asset_prefix: RustyPSA-windows-x86_64
+            cross: false
+          - os: windows-latest
+            target: aarch64-pc-windows-msvc
+            asset_prefix: RustyPSA-windows-arm64
+            cross: true
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             asset_prefix: RustyPSA-linux-x86_64
+            cross: false
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            asset_prefix: RustyPSA-linux-arm64
+            cross: false
           - os: macos-latest
             target: aarch64-apple-darwin
             asset_prefix: RustyPSA-macos-arm64
+            cross: false
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            asset_prefix: RustyPSA-macos-x86_64
+            cross: true
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
 
       - name: Install Linux GUI dependencies
         if: runner.os == 'Linux'
@@ -36,31 +53,33 @@ jobs:
           sudo apt-get install -y libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev
 
       - name: Run solver & report tests
+        if: matrix.cross == false
         run: cargo test -p rustypsa-core -p rustypsa-solver -p rustypsa-ui
 
       - name: Build release app
-        run: cargo build --release -p rustypsa-ui
+        run: cargo build --release --target ${{ matrix.target }} -p rustypsa-ui
 
       - name: Build Windows modern installer
         if: runner.os == 'Windows'
-        run: cargo build --release -p rustypsa-setup
+        run: cargo build --release --target ${{ matrix.target }} -p rustypsa-setup
 
       - name: Package Windows artifacts
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $tag = if ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}" } else { "v0.7.0" }
+          $tag = if ("${{ github.ref_name }}".StartsWith("v")) { "${{ github.ref_name }}" } else { "v1.5.1" }
           New-Item -ItemType Directory -Force -Path dist-ci | Out-Null
-          Copy-Item target/release/rustypsa-setup.exe "dist-ci/RustyPSA-Setup-$tag.exe"
-          Compress-Archive -Path target/release/rustypsa.exe, assets/icon.ico, assets/icon.png, README.md, LICENSE-MIT, LICENSE-APACHE -DestinationPath "dist-ci/${{ matrix.asset_prefix }}-$tag-portable.zip"
+          $outDir = "target/${{ matrix.target }}/release"
+          Copy-Item "$outDir/rustypsa-setup.exe" "dist-ci/${{ matrix.asset_prefix }}-Setup-$tag.exe"
+          Compress-Archive -Path "$outDir/rustypsa.exe", assets/icon.ico, assets/icon.png, README.md, LICENSE-MIT, LICENSE-APACHE -DestinationPath "dist-ci/${{ matrix.asset_prefix }}-$tag-portable.zip"
 
       - name: Package Linux/macOS archive
         if: runner.os != 'Windows'
         run: |
           TAG="${GITHUB_REF_NAME}"
-          [[ "$TAG" == v* ]] || TAG="v0.7.0"
+          [[ "$TAG" == v* ]] || TAG="v1.5.1"
           mkdir -p dist-ci
-          tar -czf "dist-ci/${{ matrix.asset_prefix }}-${TAG}.tar.gz" -C target/release rustypsa -C "${{ github.workspace }}" README.md LICENSE-MIT LICENSE-APACHE assets/icon.png
+          tar -czf "dist-ci/${{ matrix.asset_prefix }}-${TAG}.tar.gz" -C "target/${{ matrix.target }}/release" rustypsa -C "${{ github.workspace }}" README.md LICENSE-MIT LICENSE-APACHE assets/icon.png
 
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
