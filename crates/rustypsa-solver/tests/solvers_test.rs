@@ -1169,3 +1169,37 @@ mpc.branch = [
     assert!(lf.converged);
     assert!((lf.total_load_mw - 100.0).abs() < 1e-3);
 }
+
+#[test]
+fn hosting_capacity_respects_thermal_and_voltage_limits() {
+    use rustypsa_core::{Branch, BusType, Generator, Project};
+
+    let make = |rating_mva: f64, r_pu: f64| {
+        let mut p = Project::new("HC Test", "Binary-search hosting capacity");
+        let b1 = p.add_bus("Grid", 11.0, BusType::Slack, 0.0, 0.0);
+        let b2 = p.add_bus("DER-Bus", 11.0, BusType::PQ, 0.0, 0.0);
+        let gid = p.alloc_id();
+        p.generators.push(Generator::utility_grid(gid, "Util", b1, 500.0, 0.1, 1.0));
+        let lid = p.alloc_id();
+        p.branches.push(Branch::line(lid, "F1", b1, b2, r_pu, 0.02, 0.0, rating_mva, 1.0));
+        (p, b2)
+    };
+
+    let (p_small, b_small) = make(10.0, 0.01);
+    let hc_small = rustypsa_solver::run_hosting_capacity(&p_small, b_small, 50.0).expect("HC small");
+    assert!(
+        hc_small.max_der_mw > 8.5 && hc_small.max_der_mw <= 10.5,
+        "10 MVA line should host ~10 MW, got {:.2} MW ({})",
+        hc_small.max_der_mw,
+        hc_small.limiting_constraint
+    );
+
+    let (p_big, b_big) = make(30.0, 0.01);
+    let hc_big = rustypsa_solver::run_hosting_capacity(&p_big, b_big, 50.0).expect("HC big");
+    assert!(
+        hc_big.max_der_mw > hc_small.max_der_mw + 15.0,
+        "30 MVA line ({:.2} MW) must host far more than 10 MVA line ({:.2} MW)",
+        hc_big.max_der_mw,
+        hc_small.max_der_mw
+    );
+}
