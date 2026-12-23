@@ -785,4 +785,32 @@ fn release_1_8_and_1_9_features() {
     let migrated = Project::from_json_str(&legacy_json).expect("legacy .rpsa must deserialize");
     assert_eq!(migrated.buses.len(), orig.buses.len());
     assert!(migrated.loads.iter().all(|l| l.harmonic_spectrum.is_empty()));
+
+    // 4.8 Sparse complex diagonal LU runs cleanly on a 1,000-bus grid
+    let mut big = Project::new("1000-Bus SC/Harm", "Sparse c64 benchmark");
+    let mut bids = Vec::with_capacity(1000);
+    for i in 0..1000 {
+        let bt = if i == 0 { rustypsa_core::BusType::Slack } else { rustypsa_core::BusType::PQ };
+        bids.push(big.add_bus(format!("B{i}"), 132.0, bt, 0.0, 0.0));
+    }
+    let bgid = big.alloc_id();
+    big.generators.push(rustypsa_core::Generator::utility_grid(bgid, "Grid", bids[0], 5000.0, 0.1, 1.0));
+    for i in 0..999 {
+        let br_id = big.alloc_id();
+        big.branches.push(rustypsa_core::Branch::line(br_id, format!("L{i}"), bids[i], bids[i + 1], 0.001, 0.004, 0.0, 400.0, 2.0));
+    }
+    let t_sc = std::time::Instant::now();
+    let sc_1k = run_short_circuit(&big).expect("1000-bus SC");
+    let sc_ms = t_sc.elapsed().as_millis();
+    assert_eq!(sc_1k.buses.len(), 1000);
+    let t_hm = std::time::Instant::now();
+    let hm_1k = run_harmonics(&big, None).expect("1000-bus harmonics");
+    let hm_ms = t_hm.elapsed().as_millis();
+    assert_eq!(hm_1k.buses.len(), 1000);
+    eprintln!("1000-bus timings: SC={sc_ms} ms, Harmonics={hm_ms} ms");
+    #[cfg(not(debug_assertions))]
+    {
+        assert!(sc_ms < 2000, "1000-bus release SC exceeded 2 s target: {sc_ms} ms");
+        assert!(hm_ms < 2000, "1000-bus release Harmonics exceeded 2 s target: {hm_ms} ms");
+    }
 }

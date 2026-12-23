@@ -655,6 +655,14 @@ impl Generator {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum LoadModel {
+    #[default]
+    ConstantPower,
+    ConstantCurrent,
+    ConstantImpedance,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Load {
     pub id: ElementId,
@@ -666,6 +674,9 @@ pub struct Load {
     /// Optional user-defined harmonic current injections `(order h, fraction of fundamental)`.
     #[serde(default)]
     pub harmonic_spectrum: Vec<(usize, f64)>,
+    /// ZIP load characteristic (defaults to ConstantPower for full backwards compatibility).
+    #[serde(default)]
+    pub load_model: LoadModel,
 }
 
 impl Load {
@@ -678,6 +689,7 @@ impl Load {
             q_mvar,
             in_service: true,
             harmonic_spectrum: Vec::new(),
+            load_model: LoadModel::ConstantPower,
         }
     }
 }

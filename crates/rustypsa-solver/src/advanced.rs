@@ -18,6 +18,8 @@ pub struct AdvancedResult {
     pub unbal_vb_pu: f64,
     pub unbal_vc_pu: f64,
     pub unbal_vuf_pct: f64,
+    #[serde(default)]
+    pub unbal_converged: bool,
     // WLS State Estimation
     pub wls_measurements: usize,
     pub wls_max_residual_pu: f64,
@@ -53,6 +55,7 @@ pub fn run_advanced(project: &Project, lf: Option<&LoadFlowResult>) -> AdvancedR
 
     // 1. Real 3-phase phase-frame (a-b-c) unbalanced load flow solver
     let ub = crate::unbalanced::run_unbalanced_load_flow(project);
+    let unbal_converged = ub.converged;
     let worst_ub = ub
         .buses
         .iter()
@@ -158,6 +161,7 @@ pub fn run_advanced(project: &Project, lf: Option<&LoadFlowResult>) -> AdvancedR
         unbal_vb_pu,
         unbal_vc_pu,
         unbal_vuf_pct,
+        unbal_converged,
         wls_measurements,
         wls_max_residual_pu: max_res,
         wls_rms_error_pu,

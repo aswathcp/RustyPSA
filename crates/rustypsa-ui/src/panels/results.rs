@@ -70,6 +70,13 @@ pub fn draw_results(app: &mut RustyPsaApp, ui: &mut Ui) {
             if viols.len() > 6 {
                 ui.label(RichText::new(format!("+{} more", viols.len() - 6)).small().color(p.text_muted));
             }
+            if ui.small_button("Copy CSV").on_hover_text("Copy all violations as CSV").clicked() {
+                let mut csv = String::from("Violation\n");
+                for (lbl, _) in &viols {
+                    csv.push_str(&format!("\"{}\"\n", lbl.replace('"', "\"\"")));
+                }
+                ui.ctx().copy_text(csv);
+            }
         });
         ui.separator();
     }
@@ -548,9 +555,13 @@ pub fn draw_results(app: &mut RustyPsaApp, ui: &mut Ui) {
             if let Some(a) = &app.advanced_result {
                 ui.label(RichText::new("Unbalanced 3-Phase Summary").strong().color(p.accent));
                 ui.horizontal_wrapped(|ui| {
+                    kpi_chip(ui, "Status", if a.unbal_converged { "CONVERGED" } else { "NOT CONVERGED" }, if a.unbal_converged { p.ok } else { p.danger });
                     kpi_chip(ui, "Va / Vb / Vc", &format!("{:.3} / {:.3} / {:.3} pu", a.unbal_va_pu, a.unbal_vb_pu, a.unbal_vc_pu), p.accent);
                     kpi_chip(ui, "VUF %", &format!("{:.2}%", a.unbal_vuf_pct), if a.unbal_vuf_pct <= 2.0 { p.ok } else { p.danger });
                 });
+                if !a.unbal_converged {
+                    ui.label(RichText::new("⚠ Unbalanced 3-phase solver did not converge — do not rely on VUF values.").small().strong().color(p.danger));
+                }
                 ui.add_space(6.0);
                 ui.label(RichText::new("WLS State Estimation & Monte Carlo Load Flow").strong().color(p.phase_b));
                 ui.horizontal_wrapped(|ui| {
