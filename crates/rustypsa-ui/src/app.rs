@@ -217,6 +217,8 @@ pub struct RustyPsaApp {
     pub icon_texture: Option<egui::TextureHandle>,
     pub update_dialog_open: bool,
     pub update_state: std::sync::Arc<std::sync::Mutex<UpdateStatus>>,
+    pub auto_update_checked: bool,
+    pub update_banner_dismissed: bool,
     pub confirm_close_open: bool,
     pub results_stale: bool,
     pub running_analyses: bool,
@@ -224,6 +226,25 @@ pub struct RustyPsaApp {
     pub af_label_review_open: bool,
     pub af_reviewer_name: String,
     pub af_review_confirmed: bool,
+}
+
+/// Strictly compares semver strings `(major, minor, patch)`, ignoring leading `'v'`
+/// and optional pre-release suffixes. Returns `true` ONLY when `latest > current`.
+/// Prevents older GitHub releases (e.g., `v1.5.2`) from ever showing as an update to `v1.6.1`.
+pub fn is_version_newer(latest: &str, current: &str) -> bool {
+    let parse = |s: &str| -> Option<(u64, u64, u64)> {
+        let core = s.trim().trim_start_matches('v').trim_start_matches('V');
+        let core = core.split(['-', '+']).next()?;
+        let mut it = core.split('.');
+        let maj = it.next()?.parse::<u64>().ok()?;
+        let min = it.next().unwrap_or("0").parse::<u64>().ok()?;
+        let pat = it.next().unwrap_or("0").parse::<u64>().ok()?;
+        Some((maj, min, pat))
+    };
+    match (parse(latest), parse(current)) {
+        (Some(l), Some(c)) => l > c,
+        _ => false,
+    }
 }
 
 pub fn parse_github_release_json(json_text: &str) -> Option<(String, Option<String>)> {
@@ -317,6 +338,16 @@ mod update_verify_tests {
             assert!(url.is_some(), "Must pick platform-matching installer asset");
         }
     }
+
+    #[test]
+    fn updater_never_offers_older_or_equal_version() {
+        assert!(!is_version_newer("v1.5.2", "1.6.1"), "Older release must NOT show as update");
+        assert!(!is_version_newer("v1.6.1", "1.6.1"), "Equal release must show up to date");
+        assert!(is_version_newer("v1.6.2", "1.6.1"), "Newer patch must trigger update");
+        assert!(is_version_newer("v1.10.0", "1.9.0"), "Numeric minor compare must handle 10 > 9");
+        assert!(is_version_newer("v2.0.0", "1.99.99"), "Major bump must trigger update");
+        assert!(!is_version_newer(",", "1.6.1"), "Malformed tag must never trigger update");
+    }
 }
 
 impl RustyPsaApp {
@@ -381,6 +412,8 @@ impl RustyPsaApp {
             icon_texture,
             update_dialog_open: false,
             update_state: std::sync::Arc::new(std::sync::Mutex::new(UpdateStatus::Idle)),
+            auto_update_checked: false,
+            update_banner_dismissed: false,
             confirm_close_open: false,
             results_stale: false,
             running_analyses: false,
@@ -896,7 +929,7 @@ impl RustyPsaApp {
                     "Hidden",
                     "-Command",
                     &format!(
-                        "try {{ $r = Invoke-RestMethod -Uri '{api_url}' -Headers @{{'User-Agent'='RustyPSA'}} -TimeoutSec 8; $a = ($r.assets | Where-Object {{ $_.name -like '*Setup*.exe' }} | Select-Object -First 1).browser_download_url; \"$($r.tag_name)|$a\" }} catch {{ '' }}"
+                        "try {{ (Invoke-RestMethod -Uri '{api_url}' -Headers @{{'User-Agent'='RustyPSA'}} -TimeoutSec 8) | ConvertTo-Json -Depth 4 -Compress }} catch {{ '' }}"
                     ),
                 ]);
                 #[cfg(target_os = "windows")]
@@ -924,17 +957,14 @@ impl RustyPsaApp {
                     };
                     if tag.is_empty() {
                         UpdateStatus::Error("Could not reach GitHub Releases. Please check your internet connection.".to_string())
-                    } else {
-                        let clean = tag.trim_start_matches('v');
-                        if clean == current {
-                            UpdateStatus::UpToDate(current)
-                        } else {
-                            UpdateStatus::Available {
-                                latest: tag,
-                                url: releases_url,
-                                asset_url,
-                            }
+                    } else if is_version_newer(&tag, &current) {
+                        UpdateStatus::Available {
+                            latest: tag,
+                            url: releases_url,
+                            asset_url,
                         }
+                    } else {
+                        UpdateStatus::UpToDate(current)
                     }
                 }
                 Ok(_) => UpdateStatus::Error("GitHub API request failed or timed out.".to_string()),
@@ -1241,6 +1271,12 @@ impl eframe::App for RustyPsaApp {
         self.poll_background_analyses();
         let p = self.theme.palette();
 
+        // Automatically check for updates once on startup (non-blocking, silent if up to date or offline)
+        if !self.auto_update_checked && !self.splash.active {
+            self.auto_update_checked = true;
+            self.check_for_updates(ctx);
+        }
+
         if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Z)) { self.undo(); }
         if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Y)) { self.redo(); }
         if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::S)) { self.save_project(ctx, false); }
@@ -1250,6 +1286,42 @@ impl eframe::App for RustyPsaApp {
         egui::TopBottomPanel::top("top_toolbar")
             .frame(egui::Frame::NONE.fill(p.bg_panel).inner_margin(egui::Margin::symmetric(10, 7)).stroke(egui::Stroke::new(1.0_f32, p.border)))
             .show(ctx, |ui| panels::toolbar::draw_toolbar(self, ui));
+
+        // Automatic update confirmation banner when a strictly newer release is found
+        if !self.update_banner_dismissed && !self.update_dialog_open {
+            let banner_info = self.update_state.lock().ok().and_then(|st| match &*st {
+                UpdateStatus::Available { latest, asset_url, .. } => Some((latest.clone(), asset_url.clone())),
+                _ => None,
+            });
+            if let Some((latest, asset_url)) = banner_info {
+                let mut update_now = false;
+                let mut dismiss = false;
+                egui::TopBottomPanel::top("auto_update_banner")
+                    .frame(egui::Frame::NONE.fill(p.accent).inner_margin(egui::Margin::symmetric(12, 5)))
+                    .show(ctx, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(format!("RustyPSA {latest} is available (current: v{}).", rustypsa_core::APP_VERSION)).strong().color(p.accent_text));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.small_button("Later").clicked() {
+                                    dismiss = true;
+                                }
+                                if ui.button(egui::RichText::new("Update Now").strong()).clicked() {
+                                    update_now = true;
+                                }
+                            });
+                        });
+                    });
+                if dismiss {
+                    self.update_banner_dismissed = true;
+                }
+                if update_now {
+                    self.update_dialog_open = true;
+                    if let Some(url) = asset_url {
+                        self.start_update_download(ctx, latest, url);
+                    }
+                }
+            }
+        }
 
         egui::SidePanel::left("left_sidebar")
             .resizable(true).default_width(225.0).width_range(185.0..=330.0)
