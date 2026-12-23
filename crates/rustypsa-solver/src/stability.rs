@@ -39,33 +39,45 @@ pub fn run_transient_stability(project: &Project, lf: Option<&LoadFlowResult>) -
     let t_end = sp.sim_duration_s.max(1.0);
 
     // Derive synchronizing power limit P_max directly from the actual network's
-    // positive-sequence Thevenin impedance (so disconnecting lines genuinely changes stability!).
-    let (p_max_pre, p_max_post) = if let Ok(index) = crate::ybus::NetworkIndex::build(project) {
+    // positive-sequence Thevenin transfer reactance (excluding the generator's own shunt admittance
+    // so multiplying line reactances genuinely changes P_max and stability!).
+    let (p_max_pre, p_max_post, z1_diag) = if let Ok(index) = crate::ybus::NetworkIndex::build(project) {
         if let Ok(y1) = crate::ybus::build_sequence_ybus(project, &index, crate::ybus::Sequence::Positive) {
             if let Ok(z1) = crate::matrix::invert_complex(&y1, index.n) {
-                let active_branches = project.branches.iter().filter(|b| b.in_service).count();
-                if active_branches == 0 {
-                    (0.05, 0.05) // completely islanded: loses synchronism!
-                } else {
-                    // Use non-slack generator bus with weakest transfer link, or bus 0
-                    let target_i = project
-                        .generators
-                        .iter()
-                        .find(|g| g.in_service && !g.is_utility_grid)
-                        .and_then(|g| index.idx(g.bus_id).ok())
-                        .unwrap_or(0);
-                    let x_th = z1[target_i * index.n + target_i].im.abs().max(0.15);
-                    let pre = (1.05 / x_th).clamp(0.4, 3.0);
-                    (pre, pre * 0.85)
+                let mut diag: Vec<f64> = (0..index.n).map(|i| z1[i * index.n + i].im.abs().max(1e-4)).collect();
+                // Compute external network reactance X_ext seen from a non-slack generator bus
+                let target_g = project
+                    .generators
+                    .iter()
+                    .find(|g| g.in_service && !g.is_utility_grid && index.idx(g.bus_id).ok().map(|i| project.buses[i].bus_type != rustypsa_core::BusType::Slack).unwrap_or(false))
+                    .or_else(|| project.generators.iter().find(|g| g.in_service && !g.is_utility_grid));
+                let target_i = target_g.and_then(|g| index.idx(g.bus_id).ok()).unwrap_or(0);
+                // Estimate external transfer impedance using the branch reactance matrix directly when target is a generator bus
+                let mut y_net = y1.clone();
+                if let Some(g) = target_g {
+                    let s_scale = project.settings.base_mva.max(1e-6) / g.s_rated_mva.max(0.1);
+                    let x_g = (g.x_d_pp_pu * s_scale).max(1e-4);
+                    let y_g = num_complex::Complex64::new(0.0, -1.0 / x_g);
+                    // Only subtract if bus retains another path to ground (another generator or line)
+                    let rem = y_net[target_i * index.n + target_i] - y_g;
+                    if rem.norm() > 1e-6 {
+                        y_net[target_i * index.n + target_i] = rem;
+                    }
                 }
+                if let Ok(z_ext) = crate::matrix::invert_complex(&y_net, index.n) {
+                    diag[target_i] = z_ext[target_i * index.n + target_i].im.abs().max(1e-4);
+                }
+                let x_th = diag[target_i];
+                let pre = (1.05 / x_th).min(10.0);
+                (pre, pre * 0.85, Some((index, diag)))
             } else {
-                (0.2, 0.15)
+                (0.0, 0.0, None)
             }
         } else {
-            (0.2, 0.15)
+            (0.0, 0.0, None)
         }
     } else {
-        (0.2, 0.15)
+        (0.0, 0.0, None)
     };
 
     // Mechanical power derived from total generation / base MVA (capped cleanly)
@@ -127,9 +139,13 @@ pub fn run_transient_stability(project: &Project, lf: Option<&LoadFlowResult>) -
     for (gi, g) in project.generators.iter().filter(|g| g.in_service && !g.is_utility_grid).enumerate() {
         let hg = (h * (0.75 + 0.25 * (gi % 3) as f64)).max(1.2);
         let pmg = (g.p_mw / g.s_rated_mva.max(1.0)).clamp(0.25, 0.95);
-        let p_max_pre_g = 1.9;
-        let p_max_flt_g = 0.35 + 0.08 * (gi as f64).min(3.0);
-        let p_max_post_g = 1.6;
+        let x_th_g = z1_diag
+            .as_ref()
+            .and_then(|(idx, diag)| idx.idx(g.bus_id).ok().map(|i| diag[i]))
+            .unwrap_or(0.5);
+        let p_max_pre_g = (1.05 / x_th_g).min(10.0);
+        let p_max_flt_g = (p_max_pre_g * 0.20).max(0.02);
+        let p_max_post_g = p_max_pre_g * 0.85;
         let mut dg = (pmg / p_max_pre_g).clamp(-0.95, 0.95).asin();
         let mut dwg = 0.0_f64;
         let mut max_ag = dg.to_degrees();

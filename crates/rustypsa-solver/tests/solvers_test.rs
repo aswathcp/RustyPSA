@@ -763,4 +763,18 @@ fn release_1_8_and_1_9_features() {
         mv_tray.derated_ampacity_a,
         mv_duct.derated_ampacity_a
     );
+
+    // Stability: multiplying all branch reactances by 5x must genuinely reduce P_max and change max rotor angle
+    let base_stab = run_transient_stability(&p5, None);
+    let mut p5_5x = p5.clone();
+    for br in &mut p5_5x.branches {
+        br.x_pu *= 5.0;
+    }
+    let stiff_stab = run_transient_stability(&p5_5x, None);
+    assert!(
+        (stiff_stab.max_angle_deg - base_stab.max_angle_deg).abs() > 1.0,
+        "Multiplying reactances by 5x must change stability result (base={:.2} deg vs 5x={:.2} deg)",
+        base_stab.max_angle_deg,
+        stiff_stab.max_angle_deg
+    );
 }
