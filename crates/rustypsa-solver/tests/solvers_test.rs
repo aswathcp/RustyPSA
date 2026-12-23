@@ -1237,3 +1237,51 @@ fn pandapower_json_import_parses_and_solves() {
     assert!(lf.converged);
     assert!((lf.total_load_mw - 5.0).abs() < 1e-3);
 }
+
+#[test]
+fn wls_state_estimation_filters_noisy_measurements() {
+    use rustypsa_solver::{run_wls_state_estimation, MeasurementKind, StateMeasurement};
+
+    let p5 = preset_ieee_5_bus();
+    let lf = run_load_flow(&p5).expect("LF");
+    let base_mva = p5.settings.base_mva;
+
+    // Build exact SCADA measurements from LF solution, plus one +0.05 pu bad voltage reading on Bus 3
+    let mut meas = Vec::new();
+    for b in &lf.buses {
+        let v_val = if b.bus_name.starts_with("Bus 3") { b.v_pu + 0.05 } else { b.v_pu };
+        let sig_v = if b.bus_name.starts_with("Bus 3") { 0.05 } else { 0.005 };
+        meas.push(StateMeasurement {
+            bus_id: b.bus_id,
+            kind: MeasurementKind::VoltageMagPu,
+            value: v_val,
+            sigma: sig_v,
+        });
+        meas.push(StateMeasurement {
+            bus_id: b.bus_id,
+            kind: MeasurementKind::ActiveInjPu,
+            value: (b.p_gen_mw - b.p_load_mw) / base_mva,
+            sigma: 0.01,
+        });
+        meas.push(StateMeasurement {
+            bus_id: b.bus_id,
+            kind: MeasurementKind::ReactiveInjPu,
+            value: (b.q_gen_mvar - b.q_load_mvar) / base_mva,
+            sigma: 0.01,
+        });
+    }
+
+    let est = run_wls_state_estimation(&p5, &meas).expect("WLS");
+    assert!(est.converged, "WLS did not converge");
+    // Estimated voltages must stay close to true LF solution (< 0.005 pu), rejecting noisy meter
+    for (eb, lb) in est.buses.iter().zip(lf.buses.iter()) {
+        assert!(
+            (eb.v_pu - lb.v_pu).abs() < 0.005,
+            "{}: est V={:.4} vs true V={:.4}",
+            eb.bus_name,
+            eb.v_pu,
+            lb.v_pu
+        );
+    }
+    assert!(est.max_abs_residual > 0.04, "Noisy Bus 3 meter residual must be detected (~0.05 pu)");
+}
