@@ -5,6 +5,7 @@ members = [
     "crates/rustypsa-solver",
     "crates/rustypsa-ui",
     "crates/rustypsa-setup",
+    "crates/rustypsa-cli",
 ]
 
 [workspace.package]
