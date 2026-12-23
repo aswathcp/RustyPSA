@@ -1,7 +1,7 @@
 use rustypsa_core::{
     export_cim_xml, export_opendss, preset_ieee_14_bus, preset_ieee_30_bus, preset_ieee_5_bus,
-    preset_ieee_9_bus, preset_industrial_plant, BREAKER_RATINGS_KA, CABLE_LIBRARY, Project,
-    ShortCircuitCase, Standard, TRANSFORMER_LIBRARY,
+    preset_ieee_9_bus, preset_industrial_plant, preset_industrial_plant_6kv_motors,
+    BREAKER_RATINGS_KA, CABLE_LIBRARY, Project, ShortCircuitCase, Standard, TRANSFORMER_LIBRARY,
 };
 use rustypsa_solver::{
     compare_scenarios, compute_network_health_full, run_advanced, run_arc_flash_with_relays,
@@ -448,6 +448,7 @@ impl RustyPsaApp {
             1 => preset_ieee_9_bus(),
             2 => preset_ieee_14_bus(),
             3 => preset_ieee_30_bus(),
+            5 => preset_industrial_plant_6kv_motors(),
             _ => preset_ieee_5_bus(),
         };
         self.current_file = None;
@@ -740,6 +741,8 @@ impl RustyPsaApp {
     }
 
     fn report_bundle(&self) -> ReportBundle<'_> {
+        let exp = self.show_experimental_studies;
+        let has_dc = self.project.buses.iter().any(|b| b.system == rustypsa_core::BusSystem::DC);
         ReportBundle {
             project: &self.project,
             health: self.health.as_ref(),
@@ -750,19 +753,19 @@ impl RustyPsaApp {
             cs: self.cs_result.as_ref(),
             harm: self.harm_result.as_ref(),
             tcc: self.tcc_result.as_ref(),
-            stab: self.stab_result.as_ref(),
+            stab: if exp { self.stab_result.as_ref() } else { None },
             gnd: self.gnd_result.as_ref(),
             cont: self.cont_result.as_ref(),
             ts: self.ts_result.as_ref(),
-            pv: self.pv_result.as_ref(),
-            opf: self.opf_result.as_ref(),
-            eigen: self.eigen_result.as_ref(),
-            gc: self.gc_result.as_ref(),
-            plan: self.plan_result.as_ref(),
-            design: self.design_result.as_ref(),
-            dc_pq_rel: self.dc_pq_rel_result.as_ref(),
-            advanced: self.advanced_result.as_ref(),
-            v1_extras: self.v1_result.as_ref(),
+            pv: if exp { self.pv_result.as_ref() } else { None },
+            opf: if exp { self.opf_result.as_ref() } else { None },
+            eigen: if exp { self.eigen_result.as_ref() } else { None },
+            gc: if exp { self.gc_result.as_ref() } else { None },
+            plan: if exp { self.plan_result.as_ref() } else { None },
+            design: if exp { self.design_result.as_ref() } else { None },
+            dc_pq_rel: if exp && has_dc { self.dc_pq_rel_result.as_ref() } else { None },
+            advanced: if exp { self.advanced_result.as_ref() } else { None },
+            v1_extras: if exp { self.v1_result.as_ref() } else { None },
         }
     }
 
@@ -1134,7 +1137,7 @@ impl RustyPsaApp {
                         nb.arcing_time_s = orig.arcing_time_s;
                     }
                     self.selection = Selection::Bus(new_id);
-                    self.results_stale = true;
+                    self.run_all_analyses();
                 }
             }
             Selection::Load(id) => {
@@ -1143,7 +1146,7 @@ impl RustyPsaApp {
                     let nid = self.project.alloc_id();
                     self.project.loads.push(rustypsa_core::Load::new(nid, format!("{} (Copy)", orig.name), orig.bus_id, orig.p_mw, orig.q_mvar));
                     self.selection = Selection::Load(nid);
-                    self.results_stale = true;
+                    self.run_all_analyses();
                 }
             }
             _ => {}
@@ -1320,7 +1323,10 @@ impl eframe::App for RustyPsaApp {
                         self.redo_stack.clear();
                     }
                     self.dirty = true;
-                    self.results_stale = true;
+                    // Inspector property edits (bus kV/type, load MW, generator P/Q, settings, …)
+                    // must recalculate immediately so the results panel and SLD overlays show
+                    // live values, not stale results from before the edit.
+                    self.run_all_analyses();
                 }
                 if pointer_released || (!pointer_down && self.inspector_undo_pending.is_some()) {
                     if let Some((prev, true)) = self.inspector_undo_pending.take() {

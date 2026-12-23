@@ -315,10 +315,18 @@ pub fn run_load_flow(project: &Project) -> Result<LoadFlowResult, SolverError> {
         total_loss_mvar += loss.im;
 
         let s_from = s_ij.norm();
+        let s_to = s_ji.norm();
         let v_from_kv = project.buses[i].nominal_kv.max(0.001);
-        let i_from_a = (s_from * 1000.0) / (3.0_f64.sqrt() * v_from_kv * v_mag[i].max(0.01));
+        let v_to_kv = project.buses[j].nominal_kv.max(0.001);
+        let sqrt3 = 3.0_f64.sqrt();
+        let i_from_a = (s_from * 1000.0) / (sqrt3 * v_from_kv * v_mag[i].max(0.01));
+        let i_to_a = (s_to * 1000.0) / (sqrt3 * v_to_kv * v_mag[j].max(0.01));
+        // Current-based loading % = max(I_from / I_rated_from, I_to / I_rated_to) * 100
+        // Matches IEC/IEEE thermal ampacity physics and pandapower/Electrisim.
         let loading_pct = if br.rating_mva > 1e-6 {
-            (s_from.max(s_ji.norm()) / br.rating_mva) * 100.0
+            let i_rated_from = (br.rating_mva * 1000.0) / (sqrt3 * v_from_kv);
+            let i_rated_to = (br.rating_mva * 1000.0) / (sqrt3 * v_to_kv);
+            (i_from_a / i_rated_from).max(i_to_a / i_rated_to) * 100.0
         } else {
             0.0
         };

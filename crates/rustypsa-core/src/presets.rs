@@ -453,3 +453,155 @@ pub fn preset_ieee_30_bus() -> Project {
 
     p
 }
+
+/// Electrisim `planttest.drawio` equivalent: Industrial plant 110/6/0.4 kV supply with MV motors.
+/// All transformer `%Z` and cable `ohm/km` values are converted exactly onto the 100 MVA system base.
+pub fn preset_industrial_plant_6kv_motors() -> Project {
+    let mut p = Project::new(
+        "Industrial Plant (110/6/0.4 kV Motors)",
+        "Imported from planttest.drawio: Utility 110 kV (3000 MVAsc), 16 MVA YNd5 TR-1, 6 kV SWGR with 1.5 Mvar PFC bank, 6 motors, 2x1.6 MVA Dyn5 unit substations, and open LV tie.",
+    );
+    let base_mva = 100.0;
+    p.settings.frequency_hz = 50.0;
+    p.settings.base_mva = base_mva;
+    p.settings.standard = Standard::IEC;
+    p.settings.load_flow_method = LoadFlowMethod::NewtonRaphson;
+
+    // Coordinates mapped neatly around the canvas center from planttest.drawio
+    let b_grid = p.add_bus("Utility_110kV", 110.0, BusType::Slack, -180.0, -280.0);
+    let b_mv = p.add_bus("MV_SWGR_6kV", 6.0, BusType::PQ, -120.0, -60.0);
+    let b_comp = p.add_bus("Compressor_6kV", 6.0, BusType::PQ, -220.0, 140.0);
+    let b_pump = p.add_bus("PumpHouse_6kV", 6.0, BusType::PQ, 0.0, 140.0);
+    let b_lva = p.add_bus("LV_MCC_A_0.4kV", 0.4, BusType::PQ, 220.0, 140.0);
+    let b_lvb = p.add_bus("LV_MCC_B_0.4kV", 0.4, BusType::PQ, 460.0, 140.0);
+    let b_ws = p.add_bus("Workshop_0.4kV", 0.4, BusType::PQ, 640.0, 300.0);
+
+    if let Some(bus) = p.find_bus_mut(b_grid) {
+        bus.v_set_pu = 1.0;
+    }
+    // PFC bank 1.5 Mvar on MV_SWGR_6kV (capacitive reactive compensation)
+    if let Some(bus) = p.find_bus_mut(b_mv) {
+        bus.shunt_b_mvar = 1.5;
+    }
+
+    // Utility 110 kV: s_sc_max = 3000 MVA, rx_max = 0.1
+    let g_util = p.alloc_id();
+    p.generators.push(Generator::utility_grid(g_util, "Utility 110 kV", b_grid, 3000.0, 0.1, 1.0));
+
+    // Helper: convert transformer (sn_mva, vk%, vkr%, vn_lv_kv on bus_lv_kv) to pu on system base_mva
+    // Matches pandapower exactly: Z_k = (vk%/100) * (vn_lv_kv^2 / sn_mva), Z_base = bus_lv_kv^2 / base_mva
+    let tx_rx = |sn_mva: f64, vk_pct: f64, vkr_pct: f64, vn_lv_kv: f64, bus_lv_kv: f64| -> (f64, f64) {
+        let base_scale = (base_mva / sn_mva) * (vn_lv_kv / bus_lv_kv).powi(2);
+        let z = (vk_pct / 100.0) * base_scale;
+        let r = (vkr_pct / 100.0) * base_scale;
+        let x = (z * z - r * r).max(1e-8).sqrt();
+        (r, x)
+    };
+
+    // TR-1: 16 MVA, 110/6.3 kV, YNd5, vk=10%, vkr=0.5%
+    // Note: vn_lv_kv=6.3 on a 6.0 kV bus gives off-nominal tap = 6.0/6.3 = 0.95238 (+5% LV boost)
+    // and impedance scaled by (6.3/6.0)^2 = 1.1025 (matching pandapower exactly).
+    let (r1, x1) = tx_rx(16.0, 10.0, 0.5, 6.3, 6.0);
+    let t1_id = p.alloc_id();
+    let mut t1 = Branch::transformer(t1_id, "TR-1 (16 MVA YNd5)", b_grid, b_mv, r1, x1, 16.0, 6.0 / 6.3);
+    t1.vector_group = "YNd5".to_string();
+    p.branches.push(t1);
+
+    // TR-LV1 & TR-LV2: 1.6 MVA, 6/0.4 kV, Dyn5, vk=6%, vkr=0.875%
+    let (rlv, xlv) = tx_rx(1.6, 6.0, 0.875, 0.4, 0.4);
+    let tl1_id = p.alloc_id();
+    let mut tl1 = Branch::transformer(tl1_id, "TR-LV1 (1.6 MVA Dyn5)", b_mv, b_lva, rlv, xlv, 1.6, 1.0);
+    tl1.vector_group = "Dyn5".to_string();
+    p.branches.push(tl1);
+
+    let tl2_id = p.alloc_id();
+    let mut tl2 = Branch::transformer(tl2_id, "TR-LV2 (1.6 MVA Dyn5)", b_mv, b_lvb, rlv, xlv, 1.6, 1.0);
+    tl2.vector_group = "Dyn5".to_string();
+    p.branches.push(tl2);
+
+    // Helper: convert cable (r, x ohm/km, c nF/km, len_km, parallel, kv, max_i_ka) to pu on system base_mva
+    let add_cable = |p: &mut Project,
+                     name: &str,
+                     from: u64,
+                     to: u64,
+                     kv: f64,
+                     len_km: f64,
+                     parallel: usize,
+                     r_km: f64,
+                     x_km: f64,
+                     c_nf_km: f64,
+                     max_i_ka: f64,
+                     size_mm2: f64,
+                     r0_km: f64,
+                     x0_km: f64| {
+        let z_base = (kv * kv) / base_mva;
+        let par = parallel.max(1) as f64;
+        let r_pu = (r_km * len_km / par) / z_base;
+        let x_pu = (x_km * len_km / par) / z_base;
+        let r0_pu = (r0_km * len_km / par) / z_base;
+        let x0_pu = (x0_km * len_km / par) / z_base;
+        let w = 2.0 * std::f64::consts::PI * 50.0;
+        let b_pu = (w * c_nf_km * 1e-9 * len_km * par) * z_base;
+        let rating_mva = 3.0_f64.sqrt() * kv * max_i_ka * par;
+        let spec = CableSpec {
+            material: ConductorMaterial::Aluminum,
+            insulation: InsulationType::XLPE,
+            install_method: InstallMethod::DirectBuried,
+            cross_section_mm2: size_mm2,
+            parallel_runs: parallel,
+            ambient_temp_c: 30.0,
+            grouping_factor: 1.0,
+            soil_factor: 1.0,
+            fault_clearing_time_s: 0.2,
+            power_factor: 0.88,
+        };
+        let id = p.alloc_id();
+        let mut br = Branch::cable(id, name, from, to, r_pu, x_pu, b_pu, rating_mva, len_km, spec);
+        br.r0_pu = r0_pu;
+        br.x0_pu = x0_pu;
+        p.branches.push(br);
+    };
+
+    // NA2XS2Y 1x185, 350 m -> Compressor_6kV
+    add_cable(&mut p, "CBL-Comp (1x185, 350m)", b_mv, b_comp, 6.0, 0.35, 1, 0.161, 0.11, 406.0, 0.358, 185.0, 0.861, 0.297);
+    // NA2XS2Y 1x240, 600 m -> PumpHouse_6kV
+    add_cable(&mut p, "CBL-Pump (1x240, 600m)", b_mv, b_pump, 6.0, 0.60, 1, 0.122, 0.105, 456.0, 0.416, 240.0, 0.822, 0.2835);
+    // 2x NAYY 4x150, 120 m -> Workshop_0.4kV
+    add_cable(&mut p, "CBL-WS (2x150, 120m)", b_lvb, b_ws, 0.4, 0.12, 2, 0.208, 0.08, 261.0, 0.270, 150.0, 0.832, 0.32);
+
+    // Normally-open LV tie bus coupler between LV_MCC_A_0.4kV and LV_MCC_B_0.4kV
+    let tie_id = p.alloc_id();
+    let mut tie = Branch::line(tie_id, "LV Tie", b_lva, b_lvb, 0.001, 0.001, 0.0, 2.0, 0.01);
+    tie.kind = crate::BranchKind::BusCoupler;
+    tie.in_service = false;
+    p.branches.push(tie);
+
+    // 6 Induction Motors (matching planttest.drawio including exact IEC 60909 R/X ratios)
+    let motors = [
+        ("Fan M4 (0.8 MW)", b_mv, 800.0, 0.955, 0.86, 5.5, 0.15),
+        ("Compressor M1 (2.5 MW)", b_comp, 2500.0, 0.965, 0.88, 6.0, 0.10),
+        ("Pump M2 (1.2 MW)", b_pump, 1200.0, 0.96, 0.87, 5.8, 0.10),
+        ("Pump M3 (1.2 MW)", b_pump, 1200.0, 0.96, 0.87, 5.8, 0.10),
+        ("LV Motor Grp A (350 kW)", b_lva, 350.0, 0.93, 0.85, 6.5, 0.42),
+        ("LV Motor Grp B (250 kW)", b_lvb, 250.0, 0.93, 0.85, 6.5, 0.42),
+    ];
+    for (nm, bid, kw, eff, pf, lrc, rx) in motors {
+        let id = p.alloc_id();
+        let mut m = Motor::new(id, nm, bid, kw, eff, pf, lrc);
+        m.rx_ratio = rx;
+        p.motors.push(m);
+    }
+
+    // 3 Static Loads
+    let loads = [
+        ("Process Load A", b_lva, 0.60, 0.2906),
+        ("Building Services", b_lvb, 0.45, 0.1917),
+        ("Workshop", b_ws, 0.15, 0.0726),
+    ];
+    for (nm, bid, pmw, qmvar) in loads {
+        let id = p.alloc_id();
+        p.loads.push(Load::new(id, nm, bid, pmw, qmvar));
+    }
+
+    p
+}

@@ -17,6 +17,10 @@ pub fn draw_canvas_toolbar(app: &mut RustyPsaApp, ui: &mut Ui) {
         ToolMode::ConnectLine,
         ToolMode::ConnectTransformer,
         ToolMode::ConnectCable,
+        ToolMode::ConnectBreaker,
+        ToolMode::ConnectSwitch,
+        ToolMode::ConnectFuse,
+        ToolMode::ConnectCoupler,
         ToolMode::AddGrid,
         ToolMode::AddGen,
         ToolMode::AddPv,
@@ -452,6 +456,23 @@ fn draw_tool_card(ui: &mut Ui, tool: ToolMode, active: bool, p: Palette) -> egui
             painter.line_segment([ic + Vec2::new(-8.0, 0.0), ic + Vec2::new(8.0, 0.0)], st);
             painter.rect_filled(Rect::from_center_size(ic, Vec2::new(6.0, 4.0)), 1.0_f32, if active { fg } else { p.accent });
         }
+        ToolMode::ConnectBreaker => {
+            painter.line_segment([ic + Vec2::new(-8.0, 0.0), ic + Vec2::new(8.0, 0.0)], st);
+            painter.rect_filled(Rect::from_center_size(ic, Vec2::splat(7.5)), 1.0_f32, if active { fg } else { p.danger });
+        }
+        ToolMode::ConnectSwitch => {
+            painter.line_segment([ic + Vec2::new(-7.0, 2.0), ic + Vec2::new(5.0, -5.0)], st);
+            painter.circle_filled(ic + Vec2::new(-7.0, 2.0), 1.8_f32, fg);
+            painter.circle_filled(ic + Vec2::new(7.0, 2.0), 1.8_f32, fg);
+        }
+        ToolMode::ConnectFuse => {
+            painter.line_segment([ic + Vec2::new(-8.0, 0.0), ic + Vec2::new(8.0, 0.0)], st);
+            painter.rect_stroke(Rect::from_center_size(ic, Vec2::new(9.0, 5.0)), 1.0_f32, Stroke::new(1.4_f32, if active { fg } else { p.warn }), egui::StrokeKind::Inside);
+        }
+        ToolMode::ConnectCoupler => {
+            painter.line_segment([ic + Vec2::new(-8.0, 0.0), ic + Vec2::new(8.0, 0.0)], st);
+            painter.rect_stroke(Rect::from_center_size(ic, Vec2::splat(7.5)), 1.0_f32, Stroke::new(1.5_f32, if active { fg } else { p.ok }), egui::StrokeKind::Inside);
+        }
         ToolMode::AddGrid => {
             let r = Rect::from_center_size(ic, Vec2::new(12.0, 12.0));
             painter.rect_stroke(r, 2.0_f32, Stroke::new(1.4_f32, if active { fg } else { p.accent_alt }), egui::StrokeKind::Inside);
@@ -489,6 +510,10 @@ fn draw_tool_card(ui: &mut Ui, tool: ToolMode, active: bool, p: Palette) -> egui
         ToolMode::ConnectLine => "Line",
         ToolMode::ConnectTransformer => "Xfmr",
         ToolMode::ConnectCable => "Cable",
+        ToolMode::ConnectBreaker => "Breaker",
+        ToolMode::ConnectSwitch => "Switch",
+        ToolMode::ConnectFuse => "Fuse",
+        ToolMode::ConnectCoupler => "Coupler",
         ToolMode::AddGrid => "Grid",
         ToolMode::AddGen => "Gen",
         ToolMode::AddPv => "PV",

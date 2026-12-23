@@ -6,6 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [1.9.1] - 2026-12-24
+
+### Fixed
+- **Stale / old results after UI edits** — inspector property edits (bus kV/type, load MW, generator P/Q, settings), `duplicate_selection`, and `paste_clipboard` now call `run_all_analyses()` immediately instead of only setting `results_stale`. The results panel and SLD overlays now show live values after every edit (fixes "old result is coming in calculation" and ETAP comparison mismatches caused by stale UI values).
+- Includes antigravity calculation & UI changes (new presets, health/loadflow/timeseries/ybus solver improvements, sidebar/toolbar/inspector/sld_canvas/reports refinements, example project file).
+
+All 34 tests pass (30 core/solver + 4 UI).
+
+---
+
 ## [1.9.0] - 2026-12-23
 
 ### Added

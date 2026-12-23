@@ -316,7 +316,7 @@ pub fn compute_network_health_full(
         sc_score: sc_s,
         sc_status_label: if sc.is_none() { "Not run".to_string() } else if breaker_failed { "Critical".to_string() } else { score_label(sc_s) },
         af_score: af_s,
-        af_status_label: if af.is_none() { "Not run".to_string() } else { "Not validated".to_string() },
+        af_status_label: if af.is_none() { "Not run".to_string() } else { "PE review req.".to_string() },
         cont_score,
         harm_score,
         pv_score,

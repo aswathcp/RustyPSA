@@ -151,13 +151,20 @@ fn build_sequence_ybus_inner(
             Sequence::Positive | Sequence::Negative => Complex64::new(br.r_pu, br.x_pu),
             Sequence::Zero => Complex64::new(br.r0_pu.max(br.r_pu), br.x0_pu.max(br.x_pu * 0.85)),
         };
-        // IEC 60909 Eq. (12b) impedance correction factor K_T for network transformers
+        // IEC 60909 Eq. (12b) impedance correction factor K_T for network transformers:
+        // K_T = 0.95 * c_max / (1 + 0.6 * x_T), where c_max is for the LV voltage level.
         if apply_iec_factors
             && project.settings.standard == rustypsa_core::Standard::IEC
             && br.kind == rustypsa_core::BranchKind::Transformer
         {
+            let lv_kv = project.buses[i].nominal_kv.min(project.buses[j].nominal_kv);
+            let c_max_t = if lv_kv <= 1.0 && project.settings.short_circuit.lv_tolerance_pct < 9.0 {
+                1.05
+            } else {
+                1.10
+            };
             let x_t_own = (br.x_pu * br.rating_mva / base_mva).clamp(0.01, 0.30);
-            let k_t = (0.95 * 1.10) / (1.0 + 0.6 * x_t_own);
+            let k_t = (0.95 * c_max_t) / (1.0 + 0.6 * x_t_own);
             z *= k_t;
         }
         if z.norm() < 1e-12 {
@@ -274,7 +281,7 @@ fn build_sequence_ybus_inner(
             let mva = m.rated_mva().max(1e-4);
             let x_m_on_own = 1.0 / m.lrc_multiplier.max(1.0);
             let x_pu = x_m_on_own * (base_mva / mva);
-            let r_pu = x_pu * 0.12;
+            let r_pu = x_pu * m.rx_ratio.max(0.01);
             y[i * n + i] += Complex64::new(1.0, 0.0) / Complex64::new(r_pu, x_pu);
         }
     }

@@ -53,6 +53,9 @@ pub fn run_time_series(project: &Project) -> TimeSeriesResult {
             l.p_mw *= scale;
             l.q_mvar *= scale;
         }
+        for m in &mut p.motors {
+            m.rated_kw *= scale;
+        }
         let pv_factor = if (6..=18).contains(&h) {
             (((h as f64 - 6.0) / 12.0) * std::f64::consts::PI).sin()
         } else {
@@ -64,6 +67,12 @@ pub fn run_time_series(project: &Project) -> TimeSeriesResult {
             pv_gen_mw += out;
             if let Some(g) = p.generators.iter_mut().find(|x| x.id == *gid) {
                 g.p_mw = out;
+            }
+        }
+        // Also include dedicated SolarPv assets
+        for pv in &project.solar_pvs {
+            if pv.in_service {
+                pv_gen_mw += pv.p_rated_mw.max(0.0) * pv_factor;
             }
         }
         let mut bess_mw = 0.0_f64;
@@ -78,6 +87,18 @@ pub fn run_time_series(project: &Project) -> TimeSeriesResult {
             bess_mw += out;
             if let Some(g) = p.generators.iter_mut().find(|x| x.id == *gid) {
                 g.p_mw = out;
+            }
+        }
+        // Also include dedicated BatteryEss assets
+        for bat in &project.batteries {
+            if bat.in_service {
+                bess_mw += if (16..=20).contains(&h) {
+                    bat.p_rated_mw.max(0.0) * 0.6
+                } else if (11..=14).contains(&h) {
+                    -bat.p_rated_mw.max(0.0) * 0.4
+                } else {
+                    0.0
+                };
             }
         }
         let (load_mw, loss_mw, min_v) = match run_load_flow(&p) {

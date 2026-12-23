@@ -40,6 +40,7 @@ pub fn draw_toolbar(app: &mut RustyPsaApp, ui: &mut Ui) {
             ui.separator();
             ui.label(RichText::new("TEMPLATES").small().strong().color(p.text_muted));
             if ui.button("Industrial Plant (132/11/0.4 kV)").clicked() { app.load_preset(0); ui.close_menu(); }
+            if ui.button("Industrial Plant (110/6/0.4 kV Motors)").clicked() { app.load_preset(5); ui.close_menu(); }
             if ui.button("IEEE 9-Bus (WSCC 230 kV)").clicked() { app.load_preset(1); ui.close_menu(); }
             if ui.button("IEEE 14-Bus Benchmark").clicked() { app.load_preset(2); ui.close_menu(); }
             if ui.button("IEEE 30-Bus Benchmark").clicked() { app.load_preset(3); ui.close_menu(); }

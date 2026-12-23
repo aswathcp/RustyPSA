@@ -836,8 +836,12 @@ pub struct Motor {
     pub lr_power_factor: f64,
     pub inertia_h_s: f64,
     pub load_torque_pct: f64,
+    #[serde(default = "default_motor_rx")]
+    pub rx_ratio: f64,
     pub in_service: bool,
 }
+
+fn default_motor_rx() -> f64 { 0.15 }
 
 impl Motor {
     pub fn new(
@@ -860,6 +864,7 @@ impl Motor {
             lr_power_factor: 0.22,
             inertia_h_s: 1.8,
             load_torque_pct: 35.0,
+            rx_ratio: default_motor_rx(),
             in_service: true,
         }
     }

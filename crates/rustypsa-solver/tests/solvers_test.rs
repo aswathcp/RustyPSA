@@ -1332,8 +1332,8 @@ fn iec_60909_multi_voltage_radial_benchmark() {
     let exp_ik2 = (1.10 * 100.0) / (sqrt3 * 11.0 * z2_tot.norm());
     assert!((sc.buses[1].ik_3ph_ka - exp_ik2).abs() < 0.01, "11kV Ik''={:.3} vs {exp_ik2:.3}", sc.buses[1].ik_3ph_ka);
 
-    // Hand-calc T2 (0.4 kV) with c=1.05 and K_T2 = 0.95*1.10 / (1 + 0.6*0.06)
-    let kt2 = (0.95 * 1.10) / (1.0 + 0.6 * 0.06);
+    // Hand-calc T2 (0.4 kV) with c_max=1.05 and K_T2 = 0.95*1.05 / (1 + 0.6*0.06)
+    let kt2 = (0.95 * 1.05) / (1.0 + 0.6 * 0.06);
     let zt2 = Complex64::new(p.branches[1].r_pu, p.branches[1].x_pu) * kt2;
     let z3_tot = z2_tot + zt2;
     let exp_ik3 = (1.05 * 100.0) / (sqrt3 * 0.4 * z3_tot.norm());
@@ -1404,4 +1404,54 @@ fn oltc_tap_adjuster_and_kron_reduction() {
     y[4] += y1; y[8] += y1; y[5] -= y1; y[7] -= y1;
     let y_red = rustypsa_solver::kron_reduce_admittance(&y, n, &[0, 2]).expect("Kron");
     assert!((y_red[1].im - 5.0).abs() < 1e-6, "Expected off-diag j5.0, got {}", y_red[1]);
+}
+
+#[test]
+fn planttest_6kv_motors_solves_cleanly() {
+    let p = rustypsa_core::preset_industrial_plant_6kv_motors();
+    assert_eq!(p.buses.len(), 7);
+    assert_eq!(p.motors.len(), 6);
+    assert_eq!(p.loads.len(), 3);
+    assert_eq!(p.branches.len(), 7);
+
+    let lf = run_load_flow(&p).expect("planttest LF");
+    assert!(lf.converged, "planttest 110/6/0.4 kV must converge");
+    assert!(lf.buses.iter().all(|b| b.v_pu > 0.85 && b.v_pu < 1.12), "Voltages out of bounds: {:?}", lf.buses);
+
+    let sc = run_short_circuit(&p).expect("planttest SC");
+    assert_eq!(sc.buses.len(), 7);
+    assert!(sc.buses.iter().all(|b| b.ik_3ph_ka > 0.0));
+
+    let ms = run_motor_starting(&p).expect("planttest MS");
+    assert_eq!(ms.motors.len(), 6);
+
+    // Verify Time Series 24h scales induction motors as well as static loads
+    let ts = run_time_series(&p);
+    let h0 = ts.points[0].total_load_mw;
+    let h10 = ts.points[10].total_load_mw; // scale = 1.00
+    assert!(
+        (h0 - h10 * 0.58).abs() < 0.02,
+        "Time Series must scale motors too: h0={h0:.3} MW vs 0.58*h10={:.3} MW",
+        h10 * 0.58
+    );
+
+    println!("=== planttest_110_6kv Load Flow (loss={:.4} MW / {:.4} Mvar) ===", lf.total_loss_mw, lf.total_loss_mvar);
+    for b in &lf.buses {
+        println!("  BUS {:<18} V={:.5} pu  ang={:+7.3} deg  P_load={:.4}  Q_load={:.4}", b.bus_name, b.v_pu, b.angle_deg, b.p_load_mw, b.q_load_mvar);
+    }
+    for br in &lf.branches {
+        println!("  BR  {:<24} P={:+7.4} MW  Q={:+7.4} Mvar  load={:5.2}%", br.branch_name, br.p_from_mw, br.q_from_mvar, br.loading_pct);
+    }
+    println!("=== planttest_110_6kv Short Circuit (IEC 60909) ===");
+    for b in &sc.buses {
+        println!("  SC  {:<18} c={:.2}  Ik3={:6.3} kA  ip={:6.3} kA  SLG={:6.3} kA  X/R={:5.2}", b.bus_name, b.c_factor, b.ik_3ph_ka, b.ip_3ph_ka, b.ik_slg_ka, b.x_over_r);
+    }
+
+    // Save ready-to-open .rpsa file under examples/ and verify round-trip open
+    let _ = std::fs::create_dir_all("d:/RustyPSA/examples");
+    let json = p.to_rpsa_json().expect("serialize planttest.rpsa");
+    std::fs::write("d:/RustyPSA/examples/planttest_110_6kv.rpsa", &json).expect("write planttest.rpsa");
+    let reopened = rustypsa_core::Project::from_json_str(&json).expect("reopen planttest.rpsa");
+    assert_eq!(reopened.buses.len(), p.buses.len());
+    assert_eq!(reopened.motors.len(), p.motors.len());
 }

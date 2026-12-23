@@ -30,6 +30,10 @@ pub enum ToolMode {
     ConnectLine,
     ConnectTransformer,
     ConnectCable,
+    ConnectBreaker,
+    ConnectSwitch,
+    ConnectFuse,
+    ConnectCoupler,
     AddGrid,
     AddGen,
     AddPv,
@@ -50,6 +54,10 @@ impl ToolMode {
             ToolMode::ConnectLine => "Line",
             ToolMode::ConnectTransformer => "Xfmr",
             ToolMode::ConnectCable => "Cable",
+            ToolMode::ConnectBreaker => "Breaker",
+            ToolMode::ConnectSwitch => "Switch",
+            ToolMode::ConnectFuse => "Fuse",
+            ToolMode::ConnectCoupler => "Coupler",
             ToolMode::AddGrid => "+ Grid",
             ToolMode::AddGen => "+ Gen",
             ToolMode::AddPv => "+ PV",
@@ -70,6 +78,10 @@ impl ToolMode {
             ToolMode::ConnectLine => "Click FROM bus, then click TO bus to connect an Overhead Line",
             ToolMode::ConnectTransformer => "Click FROM (HV) bus, then click TO (LV) bus to add a Transformer",
             ToolMode::ConnectCable => "Click FROM bus, then click TO bus to connect a Cable",
+            ToolMode::ConnectBreaker => "Click FROM bus, then click TO bus to connect a Circuit Breaker (CB)",
+            ToolMode::ConnectSwitch => "Click FROM bus, then click TO bus to connect an Isolator / Switch",
+            ToolMode::ConnectFuse => "Click FROM bus, then click TO bus to connect a Fuse",
+            ToolMode::ConnectCoupler => "Click FROM bus, then click TO bus to connect a Bus Coupler / Tie Breaker",
             ToolMode::AddGen => "Click a Bus to attach a Synchronous Generator",
             ToolMode::AddGrid => "Click a Bus to attach a Utility Grid source",
             ToolMode::AddPv => "Click a Bus to attach a Solar PV Inverter source",
@@ -407,7 +419,13 @@ impl SldCanvas {
                         *selection = Selection::Bus(id);
                         modified = true;
                     }
-                    ToolMode::ConnectLine | ToolMode::ConnectTransformer | ToolMode::ConnectCable => {
+                    ToolMode::ConnectLine
+                    | ToolMode::ConnectTransformer
+                    | ToolMode::ConnectCable
+                    | ToolMode::ConnectBreaker
+                    | ToolMode::ConnectSwitch
+                    | ToolMode::ConnectFuse
+                    | ToolMode::ConnectCoupler => {
                         if let Some(bus_id) = hit_bus(pos, project, self.pan, self.zoom) {
                             if let Some(from_id) = self.pending_from_bus {
                                 if from_id != bus_id {
@@ -419,6 +437,26 @@ impl SldCanvas {
                                         }
                                         ToolMode::ConnectTransformer => {
                                             Branch::transformer(id, format!("TR-{n}"), from_id, bus_id, 0.02, 0.25, 20.0, 1.0)
+                                        }
+                                        ToolMode::ConnectBreaker => {
+                                            let mut b = Branch::line(id, format!("CB-{n}"), from_id, bus_id, 0.0005, 0.0005, 0.0, 50.0, 0.01);
+                                            b.kind = BranchKind::Breaker;
+                                            b
+                                        }
+                                        ToolMode::ConnectSwitch => {
+                                            let mut b = Branch::line(id, format!("SW-{n}"), from_id, bus_id, 0.0005, 0.0005, 0.0, 50.0, 0.01);
+                                            b.kind = BranchKind::Switch;
+                                            b
+                                        }
+                                        ToolMode::ConnectFuse => {
+                                            let mut b = Branch::line(id, format!("FU-{n}"), from_id, bus_id, 0.0005, 0.0005, 0.0, 20.0, 0.01);
+                                            b.kind = BranchKind::Fuse;
+                                            b
+                                        }
+                                        ToolMode::ConnectCoupler => {
+                                            let mut b = Branch::line(id, format!("BC-{n}"), from_id, bus_id, 0.0005, 0.0005, 0.0, 50.0, 0.01);
+                                            b.kind = BranchKind::BusCoupler;
+                                            b
                                         }
                                         _ => {
                                             Branch::cable(id, format!("CBL-{n}"), from_id, bus_id, 0.015, 0.035, 0.004, 15.0, 0.4, CableSpec::default())
@@ -812,6 +850,23 @@ impl SldCanvas {
                 painter.rect_stroke(bar_rect.expand(4.0), 5.0_f32, Stroke::new(2.2_f32, palette.accent), egui::StrokeKind::Outside);
             }
             painter.rect_filled(bar_rect, 3.0_f32, if b.system == BusSystem::DC { palette.accent_alt } else { bus_col });
+
+            // Draw visible IEEE Shunt Capacitor Bank symbol (||) when bus has shunt_b_mvar != 0
+            if b.shunt_b_mvar.abs() > 1e-6 {
+                let cap_col = if b.shunt_b_mvar > 0.0 { palette.ok } else { palette.warn };
+                let cx = bp.x + bw * 0.5 - 12.0 * self.zoom;
+                let cy_top = bp.y + bh * 0.5;
+                let cy_mid = cy_top + 16.0 * self.zoom;
+                painter.line_segment([Pos2::new(cx, cy_top), Pos2::new(cx, cy_mid - 2.5 * self.zoom)], Stroke::new(1.8_f32, cap_col));
+                painter.line_segment([Pos2::new(cx - 7.5 * self.zoom, cy_mid - 2.5 * self.zoom), Pos2::new(cx + 7.5 * self.zoom, cy_mid - 2.5 * self.zoom)], Stroke::new(2.2_f32, cap_col));
+                painter.line_segment([Pos2::new(cx - 7.5 * self.zoom, cy_mid + 2.5 * self.zoom), Pos2::new(cx + 7.5 * self.zoom, cy_mid + 2.5 * self.zoom)], Stroke::new(2.2_f32, cap_col));
+                painter.line_segment([Pos2::new(cx, cy_mid + 2.5 * self.zoom), Pos2::new(cx, cy_mid + 9.0 * self.zoom)], Stroke::new(1.8_f32, cap_col));
+                painter.line_segment([Pos2::new(cx - 5.5 * self.zoom, cy_mid + 9.0 * self.zoom), Pos2::new(cx + 5.5 * self.zoom, cy_mid + 9.0 * self.zoom)], Stroke::new(1.6_f32, cap_col));
+                painter.line_segment([Pos2::new(cx - 3.0 * self.zoom, cy_mid + 12.0 * self.zoom), Pos2::new(cx + 3.0 * self.zoom, cy_mid + 12.0 * self.zoom)], Stroke::new(1.3_f32, cap_col));
+                if self.zoom >= 0.5 || is_sel {
+                    painter.text(Pos2::new(cx, cy_mid + 15.0 * self.zoom), Align2::CENTER_TOP, format!("{:.1} Mvar", b.shunt_b_mvar), FontId::monospace(8.5 * self.zoom.clamp(0.75, 1.1)), cap_col);
+                }
+            }
 
             let show_detail = self.zoom >= 0.62 || is_sel;
             let name_font = (11.0 * self.zoom.clamp(0.68, 1.15)).max(8.0);

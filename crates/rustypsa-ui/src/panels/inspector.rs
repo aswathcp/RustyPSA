@@ -407,6 +407,9 @@ pub fn draw_inspector(app: &mut RustyPsaApp, ui: &mut Ui) -> bool {
                     ui.label("LRC Mult");
                     changed |= ui.add(egui::DragValue::new(&mut m.lrc_multiplier).range(2.5..=10.0).speed(0.1)).changed();
                     ui.end_row();
+                    ui.label("R/X Ratio (SC)");
+                    changed |= ui.add(egui::DragValue::new(&mut m.rx_ratio).range(0.01..=2.0).speed(0.01)).changed();
+                    ui.end_row();
                     ui.label("Inertia H (s)");
                     changed |= ui.add(egui::DragValue::new(&mut m.inertia_h_s).range(0.2..=12.0).speed(0.1)).changed();
                     ui.end_row();
