@@ -777,4 +777,12 @@ fn release_1_8_and_1_9_features() {
         base_stab.max_angle_deg,
         stiff_stab.max_angle_deg
     );
+
+    // 3.6 Legacy .rpsa migration: older JSON omitting newer fields must still load cleanly
+    let legacy_json = json
+        .replace(",\"harmonic_spectrum\":[]", "")
+        .replace("\"harmonic_spectrum\":[],", "");
+    let migrated = Project::from_json_str(&legacy_json).expect("legacy .rpsa must deserialize");
+    assert_eq!(migrated.buses.len(), orig.buses.len());
+    assert!(migrated.loads.iter().all(|l| l.harmonic_spectrum.is_empty()));
 }
