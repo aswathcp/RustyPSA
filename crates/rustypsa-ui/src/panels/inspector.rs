@@ -6,7 +6,7 @@ use rustypsa_core::{
 
 use crate::{app::RustyPsaApp, sld_canvas::Selection};
 
-pub fn draw_inspector(app: &mut RustyPsaApp, ui: &mut Ui) {
+pub fn draw_inspector(app: &mut RustyPsaApp, ui: &mut Ui) -> bool {
     let p = app.theme.palette();
     ui.label(RichText::new("INSPECTOR").size(10.5).strong().color(p.text_muted));
     ui.add_space(6.0);
@@ -386,8 +386,12 @@ pub fn draw_inspector(app: &mut RustyPsaApp, ui: &mut Ui) {
 
     if delete_sel {
         app.delete_selection();
+        false
     } else if changed {
         app.dirty = true;
-        app.run_all_analyses();
+        app.results_stale = true;
+        true
+    } else {
+        false
     }
 }

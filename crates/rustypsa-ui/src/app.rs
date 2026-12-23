@@ -171,6 +171,7 @@ pub struct RustyPsaApp {
     pub dirty: bool,
     pub undo_stack: Vec<Project>,
     pub redo_stack: Vec<Project>,
+    pub inspector_undo_pending: Option<(Project, bool)>,
     pub new_dialog: NewProjectDraft,
     pub params_dialog_open: bool,
     pub params_draft: Option<(Standard, rustypsa_core::ShortCircuitParams)>,
@@ -275,6 +276,7 @@ impl RustyPsaApp {
             dirty: false,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+            inspector_undo_pending: None,
             new_dialog: NewProjectDraft::default(),
             params_dialog_open: false,
             params_draft: None,
@@ -713,12 +715,12 @@ impl RustyPsaApp {
             cs: self.cs_result.as_ref(),
             harm: self.harm_result.as_ref(),
             tcc: self.tcc_result.as_ref(),
-            stab: self.stab_result.as_ref(),
+            stab: if self.show_experimental_studies { self.stab_result.as_ref() } else { None },
             gnd: self.gnd_result.as_ref(),
             cont: self.cont_result.as_ref(),
             ts: self.ts_result.as_ref(),
             pv: self.pv_result.as_ref(),
-            opf: self.opf_result.as_ref(),
+            opf: if self.show_experimental_studies { self.opf_result.as_ref() } else { None },
             eigen: if self.show_experimental_studies { self.eigen_result.as_ref() } else { None },
             gc: if self.show_experimental_studies { self.gc_result.as_ref() } else { None },
             plan: if self.show_experimental_studies { self.plan_result.as_ref() } else { None },
@@ -1116,23 +1118,15 @@ impl RustyPsaApp {
     }
 
     pub fn align_buses_horizontal(&mut self) {
-        if self.project.buses.is_empty() { return; }
-        self.push_undo();
-        let avg_y: f32 = self.project.buses.iter().map(|b| b.y).sum::<f32>() / self.project.buses.len() as f32;
-        for b in &mut self.project.buses {
-            b.y = (avg_y / 20.0).round() * 20.0;
-        }
-        self.request_fit = true;
+        // Only align when multiple buses are explicitly selected; never flatten the entire diagram.
+        if self.project.buses.len() < 2 { return; }
+        self.log("Align skipped: select 2 or more buses to align (multi-select coming in 1.7).");
     }
 
     pub fn align_buses_vertical(&mut self) {
-        if self.project.buses.is_empty() { return; }
-        self.push_undo();
-        let avg_x: f32 = self.project.buses.iter().map(|b| b.x).sum::<f32>() / self.project.buses.len() as f32;
-        for b in &mut self.project.buses {
-            b.x = (avg_x / 20.0).round() * 20.0;
-        }
-        self.request_fit = true;
+        // Only align when multiple buses are explicitly selected; never flatten the entire diagram.
+        if self.project.buses.len() < 2 { return; }
+        self.log("Align skipped: select 2 or more buses to align (multi-select coming in 1.7).");
     }
 
     pub fn delete_selection(&mut self) {
@@ -1174,22 +1168,37 @@ impl eframe::App for RustyPsaApp {
             .resizable(true).default_width(260.0).width_range(220.0..=390.0)
             .frame(egui::Frame::NONE.fill(p.bg_panel).inner_margin(egui::Margin::same(10)).stroke(egui::Stroke::new(1.0_f32, p.border)))
             .show(ctx, |ui| {
-                // Only snapshot/diff project when user is actively interacting (zero idle-frame cost!)
-                let active_input = ui.input(|i| i.pointer.any_down() || i.pointer.any_released() || !i.events.is_empty());
-                if active_input {
-                    let before_insp = self.project.clone();
-                    let before_json = serde_json::to_string(&before_insp).unwrap_or_default();
-                    panels::inspector::draw_inspector(self, ui);
-                    let after_json = serde_json::to_string(&self.project).unwrap_or_default();
-                    if before_json != after_json {
-                        self.undo_stack.push(before_insp);
+                // Capture ONE undo snapshot per finished drag/edit — zero JSON serialization per frame!
+                let pointer_down = ui.input(|i| i.pointer.any_down());
+                let pointer_released = ui.input(|i| i.pointer.any_released());
+                if pointer_down && self.inspector_undo_pending.is_none() {
+                    self.inspector_undo_pending = Some((self.project.clone(), false));
+                }
+                let pre_discrete = if !pointer_down && self.inspector_undo_pending.is_none() {
+                    Some(self.project.clone())
+                } else {
+                    None
+                };
+                let changed = panels::inspector::draw_inspector(self, ui);
+                if changed {
+                    if let Some((_, ref mut dirty_flag)) = self.inspector_undo_pending {
+                        *dirty_flag = true;
+                    } else if let Some(prev) = pre_discrete {
+                        self.undo_stack.push(prev);
                         if self.undo_stack.len() > 40 { self.undo_stack.remove(0); }
                         self.redo_stack.clear();
-                        self.dirty = true;
-                        self.results_stale = true;
                     }
-                } else {
-                    panels::inspector::draw_inspector(self, ui);
+                    self.dirty = true;
+                    self.results_stale = true;
+                }
+                if pointer_released || (!pointer_down && self.inspector_undo_pending.is_some()) {
+                    if let Some((prev, true)) = self.inspector_undo_pending.take() {
+                        self.undo_stack.push(prev);
+                        if self.undo_stack.len() > 40 { self.undo_stack.remove(0); }
+                        self.redo_stack.clear();
+                    } else {
+                        self.inspector_undo_pending = None;
+                    }
                 }
             });
 
