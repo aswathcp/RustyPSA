@@ -6,6 +6,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [1.8.0] - 2026-12-23
+
+### Added
+- **ZIP Load Model Scaling (3.3)** — `LoadModel` (`ConstantPower`, `ConstantCurrent`, `ConstantImpedance`) on `Load`, Inspector `ZIP Model` dropdown, and exact scaling in `loadflow.rs` (Constant-Z folded into `Ybus`, Constant-I iterated to self-consistency); verified against hand-calculated 2-bus test.
+- **Explicit Switching Devices (3.2)** — `BranchKind::Breaker`, `Switch`, `Fuse`, and `BusCoupler` with constructors, Inspector dropdown, sidebar tags (`BK`/`SW`/`FU`/`BC`), IEEE SLD symbols + `[OPEN]` label, and isolated AC island handling in `Y1`/`Y2` (`~0 kA` fault current) + `has_network_path` fix in `stability.rs`.
+- **Transformer Neutral Earthing Impedance & 3-Winding Star Helper (3.4)** — `neutral_r_ohm` / `neutral_x_ohm` (`3*Z_n` in zero-sequence `ybus.rs`), Inspector inputs, hand-calculated 10 Ω NER test, and `Project::add_three_winding_transformer` exact star-equivalent conversion.
+- **DC Network Load Flow Solver (3.5)** — `run_dc_load_flow` (`G * V = I` with Constant-P/I/Z DC loads) in `crates/rustypsa-solver/src/dc_network.rs` with hand-calculated 2-bus test.
+- **Unified `StudyOutcome` Interface & `rustypsa-cli` Runner (3.7 / 2.0+)** — `StudyVerdict` / `StudyOutcome` covering 9 studies (`outcome.rs`), plus new `crates/rustypsa-cli` binary supporting `--demo`, `--ieee5`, `--ieee14`, `<file.rpsa>`, `--json`, and CI exit code `1` on failures.
+- **Scenario Comparison Engine (2.0+)** — `compare_scenarios(base, alt)` in `scenarios.rs` reporting Load Flow loss/voltage/loading deltas and Short Circuit `Ik''` deltas across revisions.
+- **SMIB Equal-Area Criterion (2.0+)** — textbook `equal_area_critical_angle_deg()` in `stability.rs` with hand-calculated test.
+- **Report Methodology Block, Unchecked Labels & User Manual** — section `0. METHODOLOGY, INPUTS, ASSUMPTIONS & LIMITS` in PDF reports, `[UNCHECKED / SCREENING]` labels on Stability/OPF sections, and `docs/USER_MANUAL.md` with worked examples.
+- **UI & Editing Polish (1.6, 2.2, 2.3, 2.6, 2.8, 3.6, 4.3, 4.4, 4.5, 4.8)** — `Shift+Drag` box selection, async rerun on undo/redo/delete, Violations `Copy CSV`, red `NOT CONVERGED` unbalanced LF badge, `import_opendss_with_warnings()`, `Project.format_version = 2`, `[MANUAL]` / `[Relay: ...]` markers on NFPA 70E PDF labels, full IEC 60364-5-52 ampacity table monotonicity test, editable `split_factor_sf`, collapsed-by-default Grounding/Stability headers in Inspector, and `updater.rs` extraction (`-121` lines from `app.rs`).
+
+### Fixed
+- **IEC 60909 Minimum Short-Circuit Case & LLG `z0_eff` Bug (4.1)** — excluded induction motor contributions in `ShortCircuitCase::Minimum` under IEC (per IEC 60909-0 §4.2) and fixed `ia0 = -v_a1 / z0_eff` for LLG faults with ground impedance.
+
+### Performance (4.8)
+- **1,000-bus release benchmark** verified under the 2 s target: Short Circuit **`79 ms`** (was `7.7 s`, **97× faster**), Harmonics **`147 ms`** (was `22 s`, **150× faster**).
+
+---
+
 ## [1.7.0] - 2026-12-23
 
 ### Fixed
