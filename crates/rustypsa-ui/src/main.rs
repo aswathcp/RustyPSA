@@ -3,6 +3,7 @@
 mod app;
 mod charts;
 mod dashboard;
+mod io_dialogs;
 mod panels;
 mod reports;
 mod sld_canvas;

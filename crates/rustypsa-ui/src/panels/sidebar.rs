@@ -304,6 +304,87 @@ pub fn draw_sidebar(app: &mut RustyPsaApp, ui: &mut Ui) {
                 }
             }
         });
+
+        let first_bus = app.project.buses.first().map(|b| b.id);
+        let second_bus = app.project.buses.get(1).map(|b| b.id).or(first_bus);
+        let third_bus = app.project.buses.get(2).map(|b| b.id).or(second_bus);
+        let mut model_changed = false;
+
+        egui::CollapsingHeader::new(format!("Solar PV ({})", app.project.solar_pvs.len())).default_open(false).show(ui, |ui| {
+            if let Some(bid) = first_bus {
+                if ui.small_button("+ Add Solar PV").clicked() {
+                    let id = app.project.alloc_id();
+                    let n = app.project.solar_pvs.len() + 1;
+                    app.project.solar_pvs.push(rustypsa_core::SolarPv {
+                        id, name: format!("PV-{n}"), bus_id: bid,
+                        p_rated_mw: 1.0, p_set_mw: 0.8, q_set_mvar: 0.0,
+                        inverter_kva: 1100.0, power_factor: 1.0, in_service: true,
+                    });
+                    model_changed = true;
+                }
+            }
+            for pv in &mut app.project.solar_pvs {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&pv.name).small().color(p.accent));
+                    model_changed |= ui.add(egui::DragValue::new(&mut pv.p_set_mw).range(0.0..=500.0).speed(0.1).suffix(" MW")).changed();
+                });
+            }
+        });
+
+        egui::CollapsingHeader::new(format!("Batteries ({})", app.project.batteries.len())).default_open(false).show(ui, |ui| {
+            if let Some(bid) = first_bus {
+                if ui.small_button("+ Add BESS").clicked() {
+                    let id = app.project.alloc_id();
+                    let n = app.project.batteries.len() + 1;
+                    app.project.batteries.push(rustypsa_core::BatteryEss {
+                        id, name: format!("BESS-{n}"), bus_id: bid,
+                        p_rated_mw: 1.0, energy_mwh: 4.0, soc_pct: 80.0,
+                        roundtrip_eff: 0.88, in_service: true,
+                    });
+                    model_changed = true;
+                }
+            }
+            for bat in &mut app.project.batteries {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&bat.name).small().color(p.accent_alt));
+                    model_changed |= ui.add(egui::DragValue::new(&mut bat.soc_pct).range(0.0..=100.0).speed(1.0).suffix("%")).changed();
+                });
+            }
+        });
+
+        egui::CollapsingHeader::new(format!("Converters ({})", app.project.converters.len())).default_open(false).show(ui, |ui| {
+            if let (Some(fb), Some(tb)) = (first_bus, second_bus) {
+                if ui.small_button("+ Add Rectifier").clicked() {
+                    let id = app.project.alloc_id();
+                    let n = app.project.converters.len() + 1;
+                    app.project.converters.push(rustypsa_core::Converter {
+                        id, name: format!("RECT-{n}"), kind: rustypsa_core::ConverterKind::Rectifier,
+                        from_bus: fb, to_bus: tb, rated_mw: 0.5,
+                        efficiency: 0.96, v_dc_set_pu: 1.0, in_service: true,
+                    });
+                    model_changed = true;
+                }
+            }
+            for c in &mut app.project.converters {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&c.name).small().color(p.warn));
+                    model_changed |= ui.add(egui::DragValue::new(&mut c.rated_mw).range(0.05..=200.0).speed(0.1).suffix(" MW")).changed();
+                });
+            }
+        });
+
+        if let (Some(b1), Some(b2), Some(b3)) = (first_bus, second_bus, third_bus) {
+            if b1 != b2 && b2 != b3 && ui.small_button("+ Add 3-Winding Tx").clicked() {
+                let n = app.project.branches.len() + 1;
+                app.project.add_three_winding_transformer(format!("T3W-{n}"), b1, b2, b3, 0.12, 0.15, 0.09, 25.0, 15.0);
+                model_changed = true;
+            }
+        }
+        if model_changed {
+            app.dirty = true;
+            app.results_stale = true;
+            app.needs_async_rerun = true;
+        }
     });
 }
 
