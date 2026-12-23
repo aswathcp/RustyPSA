@@ -257,8 +257,12 @@ fn build_sequence_ybus_inner(
         y[i * n + i] += Complex64::new(1.0, 0.0) / z_pu;
     }
 
-    // Induction motor subtransient contribution (positive & negative seq only)
-    if !matches!(seq, Sequence::Zero) {
+    // Induction motor subtransient contribution (positive & negative seq only;
+    // excluded for IEC 60909 minimum short-circuit case per IEC 60909-0 §4.2).
+    let include_motors = !(apply_iec_factors
+        && project.settings.standard == rustypsa_core::Standard::IEC
+        && project.settings.short_circuit.case == rustypsa_core::ShortCircuitCase::Minimum);
+    if include_motors && !matches!(seq, Sequence::Zero) {
         for m in &project.motors {
             if !m.in_service {
                 continue;

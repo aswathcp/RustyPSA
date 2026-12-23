@@ -163,7 +163,7 @@ pub fn run_short_circuit(project: &Project) -> Result<ShortCircuitResult, Solver
         let ia1 = v_pre / (z1_ii + z_par);
         let v_a1 = v_pre - ia1 * z1_ii;
         let ia2 = -v_a1 / z2_ii;
-        let ia0 = -v_a1 / z0_ii;
+        let ia0 = -v_a1 / z0_eff;
         let ib_llg = ia0 + a2 * ia1 + a * ia2;
         let ic_llg = ia0 + a * ia1 + a2 * ia2;
         let ik_llg_ka = ib_llg.norm().max(ic_llg.norm()) * i_base_ka;

@@ -929,3 +929,49 @@ fn transformer_ner_limits_slg_fault_current() {
         lv_ner.ik_slg_ka
     );
 }
+
+#[test]
+fn iec_60909_minimum_case_and_llg_fault_impedance() {
+    use rustypsa_core::{Branch, BusType, Generator, Motor, Project, ShortCircuitCase, Standard};
+
+    let mut p = Project::new("IEC Min SC", "4.1 minimum case");
+    p.settings.standard = Standard::IEC;
+    p.settings.base_mva = 100.0;
+    let b_hv = p.add_bus("HV 11kV", 11.0, BusType::Slack, 0.0, 0.0);
+    let b_lv = p.add_bus("LV 0.4kV", 0.4, BusType::PQ, 0.0, 0.0);
+    let gid = p.alloc_id();
+    p.generators.push(Generator::utility_grid(gid, "Grid", b_hv, 250.0, 0.1, 1.0));
+    let tid = p.alloc_id();
+    p.branches.push(Branch::transformer(tid, "T1", b_hv, b_lv, 0.05, 0.5, 10.0, 1.0));
+    let mid = p.alloc_id();
+    p.motors.push(Motor::new(mid, "M1", b_lv, 500.0, 0.94, 0.88, 6.0));
+
+    p.settings.short_circuit.case = ShortCircuitCase::Maximum;
+    let sc_max = run_short_circuit(&p).expect("max SC");
+    let lv_max = sc_max.buses.iter().find(|b| b.bus_id == b_lv).unwrap();
+
+    p.settings.short_circuit.case = ShortCircuitCase::Minimum;
+    let sc_min = run_short_circuit(&p).expect("min SC");
+    let lv_min = sc_min.buses.iter().find(|b| b.bus_id == b_lv).unwrap();
+
+    assert!((lv_max.c_factor - 1.05).abs() < 1e-6);
+    assert!((lv_min.c_factor - 0.95).abs() < 1e-6);
+    assert!(
+        lv_min.ik_3ph_ka < lv_max.ik_3ph_ka * 0.95,
+        "Minimum SC ({:.3} kA) must be strictly lower than Maximum SC ({:.3} kA) due to c_min and no motors",
+        lv_min.ik_3ph_ka,
+        lv_max.ik_3ph_ka
+    );
+
+    // LLG fault with large fault impedance Zf to ground approaches a line-to-line (LL) fault
+    // because 3*Zf chokes Ia0 -> 0 (tests that ia0 uses z0_eff, not z0_ii).
+    let llg_bolted = lv_min.ik_llg_ka;
+    let ll_min = lv_min.ik_ll_ka;
+    p.settings.short_circuit.fault_resistance_ohm = 1.0;
+    let sc_zf = run_short_circuit(&p).expect("LLG Zf SC");
+    let llg_zf = sc_zf.buses.iter().find(|b| b.bus_id == b_lv).unwrap().ik_llg_ka;
+    assert!(
+        llg_zf < llg_bolted && (llg_zf - ll_min).abs() / ll_min < 0.02,
+        "LLG with large Zf=1.0 ohm ({llg_zf:.3} kA) must approach LL ({ll_min:.3} kA) and be below bolted ({llg_bolted:.3} kA)"
+    );
+}
