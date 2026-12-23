@@ -605,3 +605,39 @@ fn solve_gs(
     }
     Ok((false, max_gs_iter, last_mis))
 }
+
+/// Adjust a transformer's tap ratio (`tap_ratio` clamped to `[0.85, 1.15]` in `0.00625` steps)
+/// to regulate `target_bus_id` voltage toward `target_v_pu`. Returns the chosen tap ratio.
+pub fn adjust_oltc_tap(
+    project: &mut Project,
+    branch_id: ElementId,
+    target_bus_id: ElementId,
+    target_v_pu: f64,
+) -> Result<f64, SolverError> {
+    let mut best_tap = 1.0_f64;
+    if let Some(br) = project.branches.iter().find(|b| b.id == branch_id) {
+        best_tap = br.tap_ratio;
+    }
+    for _step in 0..8 {
+        let lf = run_load_flow(project)?;
+        let Some(bus) = lf.buses.iter().find(|b| b.bus_id == target_bus_id) else {
+            break;
+        };
+        let err = target_v_pu - bus.v_pu;
+        if err.abs() < 0.005 {
+            break;
+        }
+        // Standard IEEE/IEC model: lowering HV/LV tap ratio raises LV bus voltage
+        let raw_step = (-err).clamp(-0.05, 0.05);
+        let quantized = (raw_step / 0.00625).round() * 0.00625;
+        let next_tap = (best_tap + quantized).clamp(0.85, 1.15);
+        if (next_tap - best_tap).abs() < 1e-6 {
+            break;
+        }
+        best_tap = next_tap;
+        if let Some(br) = project.branches.iter_mut().find(|b| b.id == branch_id) {
+            br.tap_ratio = best_tap;
+        }
+    }
+    Ok(best_tap)
+}

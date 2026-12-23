@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ---
 
+## [1.9.0] - 2026-12-23
+
+### Added
+- **Data Model & Sidebar Editors (3.3, 3.4, 3.5)** — dedicated `SolarPv`, `BatteryEss`, `Converter` (`Rectifier` / `BatteryCharger` / `Inverter` / `DcDc`) structs on `Project` (`#[serde(default)]`) with collapsible sidebar `+ Add` and inline editors, plus `+ Add 3-Winding Tx`.
+- **Full Desktop UI Wiring (3.5, 4.2, 2.0+)** — wired `DC Load Flow (G*V=I)` table into `ResultTab::DcPqRel`, SMIB Equal-Area Criterion `δ_cr` into `ResultTab::Stability`, real Gauss-Newton `WLS State Estimation` and binary-search AC LF `Hosting Capacity` into `ResultTab::Advanced`, RK4 `Motor Run-Up ODE` chips into `ResultTab::MotorStarting`, `Pin Baseline Snapshot` scenario comparison KPIs into `ResultTab::Advanced`, and live inline `Pickup (A)` / `TDS` tuning controls above the TCC chart.
+- **Data Importers (`File` Menu)** — added `Import MATPOWER (.m)...`, `Import pandapower (.json)...`, and `Import Spreadsheet (.csv)...` alongside OpenDSS (`.dss`), verified with AC load flow tests.
+- **OLTC Tap Adjuster & Kron Reduction** — added `adjust_oltc_tap()` (quantized `0.00625` tap steps regulating target bus voltage) in `loadflow.rs` and `kron_reduce_admittance()` in `stability.rs`, both verified by tests.
+- **OPF Cost Curves & IEC 60909 Multi-Voltage Benchmark (4.1)** — added optional `Generator.cost_usd_per_mwh` wired into `opf.rs`, and verified a 3-bus `132/11/0.4 kV` IEC 60909 radial benchmark against hand calculations.
+- **Reports & Code Structure (3.7)** — mirrored methodology/assumptions/screening disclaimer in the Excel `Summary` sheet and extracted `io_dialogs.rs` (`-111` lines from `app.rs`; `-232` lines total with `updater.rs`).
+
+---
+
 ## [1.8.0] - 2026-12-23
 
 ### Added

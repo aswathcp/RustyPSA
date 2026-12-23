@@ -3137,7 +3137,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rustypsa-cli"
-version = "1.7.0"
+version = "1.9.0"
 dependencies = [
  "rustypsa-core",
  "rustypsa-solver",
@@ -3146,7 +3146,7 @@ dependencies = [
 
 [[package]]
 name = "rustypsa-core"
-version = "1.7.0"
+version = "1.9.0"
 dependencies = [
  "chrono",
  "serde",
@@ -3156,7 +3156,7 @@ dependencies = [
 
 [[package]]
 name = "rustypsa-setup"
-version = "1.7.0"
+version = "1.9.0"
 dependencies = [
  "eframe",
  "egui",
@@ -3166,7 +3166,7 @@ dependencies = [
 
 [[package]]
 name = "rustypsa-solver"
-version = "1.7.0"
+version = "1.9.0"
 dependencies = [
  "arcflash",
  "faer",
@@ -3179,7 +3179,7 @@ dependencies = [
 
 [[package]]
 name = "rustypsa-ui"
-version = "1.7.0"
+version = "1.9.0"
 dependencies = [
  "chrono",
  "eframe",

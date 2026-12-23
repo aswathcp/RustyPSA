@@ -1370,3 +1370,38 @@ load,L1,Load,,0,4.0,1.5
         t2.accel_time_s
     );
 }
+
+#[test]
+fn oltc_tap_adjuster_and_kron_reduction() {
+    use num_complex::Complex64;
+    use rustypsa_core::{Branch, BusType, Generator, Load, Project};
+
+    let mut p = Project::new("OLTC Test", "Auto tap regulation");
+    let b1 = p.add_bus("HV", 132.0, BusType::Slack, 0.0, 0.0);
+    let b2 = p.add_bus("LV", 11.0, BusType::PQ, 0.0, 0.0);
+    let gid = p.alloc_id();
+    p.generators.push(Generator::utility_grid(gid, "Grid", b1, 1000.0, 0.1, 1.0));
+    let tid = p.alloc_id();
+    p.branches.push(Branch::transformer(tid, "T1-OLTC", b1, b2, 0.02, 0.12, 25.0, 1.0));
+    let lid = p.alloc_id();
+    p.loads.push(Load::new(lid, "L1", b2, 20.0, 15.0));
+
+    let lf_before = run_load_flow(&p).expect("LF before");
+    let v_before = lf_before.buses[1].v_pu;
+    assert!(v_before < 0.98, "Expected sagged LV voltage before OLTC, got {v_before:.4}");
+
+    let tap = rustypsa_solver::adjust_oltc_tap(&mut p, tid, b2, 1.0).expect("OLTC");
+    let lf_after = run_load_flow(&p).expect("LF after");
+    let v_after = lf_after.buses[1].v_pu;
+    assert!(tap < 1.0, "OLTC must lower tap ({tap:.5}) to boost LV voltage");
+    assert!((v_after - 1.0).abs() < 0.01, "OLTC must regulate V2 near 1.0 pu, got {v_after:.4}");
+
+    // Kron reduction of a 3-node series chain (1 - 2 - 3) with x=0.1 each -> x_13 = 0.2 => Y_13 = -j5
+    let n = 3;
+    let mut y = vec![Complex64::new(0.0, 0.0); n * n];
+    let y1 = Complex64::new(0.0, -10.0);
+    y[0] += y1; y[4] += y1; y[1] -= y1; y[3] -= y1;
+    y[4] += y1; y[8] += y1; y[5] -= y1; y[7] -= y1;
+    let y_red = rustypsa_solver::kron_reduce_admittance(&y, n, &[0, 2]).expect("Kron");
+    assert!((y_red[1].im - 5.0).abs() < 1e-6, "Expected off-diag j5.0, got {}", y_red[1]);
+}

@@ -28,6 +28,50 @@ pub struct StabilityResult {
     pub multi_machine: Vec<MultiMachineTrace>,
 }
 
+/// Exact Kron reduction of complex admittance matrix `Y` (`n x n`) onto retained bus indices `keep`:
+/// `Y_red = Y_aa - Y_ab * Y_bb^(-1) * Y_ba`.
+pub fn kron_reduce_admittance(
+    y: &[num_complex::Complex64],
+    n: usize,
+    keep: &[usize],
+) -> Result<Vec<num_complex::Complex64>, crate::SolverError> {
+    let elim: Vec<usize> = (0..n).filter(|i| !keep.contains(i)).collect();
+    let ka = keep.len();
+    let kb = elim.len();
+    if kb == 0 {
+        let mut out = vec![num_complex::Complex64::new(0.0, 0.0); ka * ka];
+        for (r, &i) in keep.iter().enumerate() {
+            for (c, &j) in keep.iter().enumerate() {
+                out[r * ka + c] = y[i * n + j];
+            }
+        }
+        return Ok(out);
+    }
+
+    let mut y_bb = vec![num_complex::Complex64::new(0.0, 0.0); kb * kb];
+    for (r, &i) in elim.iter().enumerate() {
+        for (c, &j) in elim.iter().enumerate() {
+            y_bb[r * kb + c] = y[i * n + j];
+        }
+    }
+    let y_bb_inv = crate::matrix::invert_complex(&y_bb, kb)?;
+
+    let mut out = vec![num_complex::Complex64::new(0.0, 0.0); ka * ka];
+    for (r, &i) in keep.iter().enumerate() {
+        for (c, &j) in keep.iter().enumerate() {
+            let mut acc = y[i * n + j];
+            for (p, &ip) in elim.iter().enumerate() {
+                let y_ip = y[i * n + ip];
+                for (q, &jq) in elim.iter().enumerate() {
+                    acc -= y_ip * y_bb_inv[p * kb + q] * y[jq * n + j];
+                }
+            }
+            out[r * ka + c] = acc;
+        }
+    }
+    Ok(out)
+}
+
 /// Textbook Single-Machine Infinite-Bus (SMIB) Equal-Area Criterion critical clearing angle (deg).
 /// Computes `delta_cr` where accelerating area during fault equals decelerating area post-fault:
 /// `cos(delta_cr) = [P_m * (delta_max - delta_0) + P_2 * cos(delta_max) - P_1 * cos(delta_0)] / (P_2 - P_1)`.
